@@ -506,18 +506,20 @@ export function resolveMixamoHandRig(
       return new THREE.Vector3(x, wrapCenterY + ry, centerZ + rz);
     };
 
-    // Flexion hinge points rearward (+Z rotated by pitch) toward Pinky so +Z_finger points into palm/handguard
-    const hingeZ = new THREE.Vector3(0, -sinP, cosP).normalize();
+    // Flexion hinge points rearward/ulnar (+Z rotated by pitch, angled slightly toward wristX)
+    // so +X_finger aligns with +X_hand and +rx curls fingers smoothly up into the palm/handguard
+    const hingeZ = new THREE.Vector3(0.28, 0.12 * cosP - 0.94 * sinP, 0.95 * cosP + 0.12 * sinP).normalize();
     const rightFlank = wrapRightHalfW + 0.0085;
     const leftFlank = -(wrapHalfW + 0.008);
     const sideSpan = Math.max(0.018, wrapCenterY - wrapBotY);
     const botClearY = wrapBotY - 0.0085;
 
     // Anatomical knuckle ridge beneath the handguard/attachment envelope (~7.5 cm palm from wrist to Middle1)
-    const mcpMiddleX = Math.max(-(wrapHalfW * 0.24), rightFlank - 0.032);
-    const wristX = mcpMiddleX - 0.022;
-    const wristY = botClearY - 0.019;
-    const wristZOff = 0.064;
+    // Wrist sits on the lower-left exterior behind-left of the knuckles so the palm flows straight into MCP1..4.
+    const mcpMiddleX = Math.max(-(wrapHalfW * 0.34), rightFlank - 0.038);
+    const wristX = Math.min(leftFlank - 0.026, mcpMiddleX - 0.062);
+    const wristY = botClearY - 0.021;
+    const wristZOff = 0.015;
 
     const makeCradleFinger = (
       mcpX: number,
@@ -540,8 +542,10 @@ export function resolveMixamoHandRig(
     const isHandstopPocket = m.leftGripPlacement === 'handstop_pocket';
     const pocketScale = isHandstopPocket ? clamp(ubScale, 0.78, 1.08) : 1.0;
 
-    // Palmar normal (+Z_hand) cups upward-right into underside of handguard/forend
-    const palmHint = new THREE.Vector3(0.42, 0.907 * cosP, 0.907 * sinP).normalize();
+    // Palmar normal (+Z_hand) points upward-left into the bottom-left underside of the handguard
+    const palmHint = new THREE.Vector3(-0.28, 0.96 * cosP, 0.96 * sinP).normalize();
+    // Thumb flexion hinge points down-right so +Z_thumb pad presses up-right against the left flank of the handguard
+    const thumbHinge = new THREE.Vector3(0.55, -0.78, -0.30).normalize();
 
     leftJoints = {
       wrist: cradlePt(wristX, wristY, wristZOff),
@@ -552,18 +556,18 @@ export function resolveMixamoHandRig(
       fingers: {
         Thumb: {
           points: [
-            cradlePt(leftFlank - 0.003, botClearY + 0.006, 0.030 * pocketScale),
-            cradlePt(leftFlank - 0.001, botClearY + Math.min(0.024, Math.max(0.010, sideSpan * 0.45)), 0.008 * pocketScale),
-            cradlePt(leftFlank + 0.0005, wrapCenterY - 0.002, -0.017 * pocketScale),
-            cradlePt(leftFlank + 0.002, wrapCenterY + 0.008, -0.038 * pocketScale),
+            cradlePt(leftFlank - 0.008, botClearY + 0.002, 0.012 * pocketScale),
+            cradlePt(leftFlank - 0.004, botClearY + Math.min(0.022, Math.max(0.010, sideSpan * 0.42)), -0.008 * pocketScale),
+            cradlePt(leftFlank - 0.001, wrapCenterY - 0.001, -0.030 * pocketScale),
+            cradlePt(leftFlank + 0.002, wrapCenterY + 0.008, -0.048 * pocketScale),
           ],
-          hingeHint: new THREE.Vector3(0, -1, 0),
+          hingeHint: thumbHinge,
         },
         Index: {
           points: makeCradleFinger(
-            mcpMiddleX - 0.004,
+            mcpMiddleX,
             botClearY + 0.002,
-            -0.020 * pocketScale,
+            -0.021 * pocketScale,
             -0.023 * pocketScale,
             0.96
           ),
@@ -573,7 +577,7 @@ export function resolveMixamoHandRig(
           points: makeCradleFinger(
             mcpMiddleX,
             botClearY,
-            -0.006 * pocketScale,
+            -0.007 * pocketScale,
             -0.008 * pocketScale,
             1.04
           ),
@@ -581,7 +585,7 @@ export function resolveMixamoHandRig(
         },
         Ring: {
           points: makeCradleFinger(
-            mcpMiddleX + 0.004,
+            mcpMiddleX + 0.001,
             botClearY - 0.001,
             0.007 * pocketScale,
             0.008 * pocketScale,
@@ -591,9 +595,9 @@ export function resolveMixamoHandRig(
         },
         Pinky: {
           points: makeCradleFinger(
-            mcpMiddleX + 0.008,
+            mcpMiddleX + 0.003,
             botClearY - 0.002,
-            0.019 * pocketScale,
+            0.020 * pocketScale,
             0.022 * pocketScale,
             0.82
           ),

@@ -1076,6 +1076,22 @@ test('resolveMixamoHandRig emits mixamorig1_ axes (+Y distal, +Z palmar), BoneAt
       }
     }
 
+    if (entry.label === 'ak_cradle') {
+      assert.ok(
+        Math.abs(m.leftGripCenterZ - m.handguardStartZ) <= 0.055,
+        `Expected ak_cradle leftGripCenterZ (${m.leftGripCenterZ}) near handguardStartZ (${m.handguardStartZ})`
+      );
+    }
+    if (m.leftGripPlacement !== 'direct_grip') {
+      for (const fTitle of ['Index', 'Middle', 'Ring', 'Pinky'] as const) {
+        const mcp = rig.bones[`LeftHand${fTitle}1`];
+        assert.ok(
+          Math.abs(mcp.rotation_deg[1]) < 15 && Math.abs(mcp.rotation_deg[2]) < 25,
+          `${entry.label}.LeftHand${fTitle}1 has snapped MCP Euler ${JSON.stringify(mcp.rotation_deg)}`
+        );
+      }
+    }
+
     const trigRel = new THREE.Vector3(
       m.triggerPivotPos.x - m.gripPivotPos.x,
       m.triggerPivotPos.y - m.gripPivotPos.y,

@@ -232,7 +232,7 @@ export function resolveMechanicalConstraints(config: WeaponConfig): ResolvedMech
   let socketHandLPos = {
     x: -handLHalfW,
     y: handLCradleY,
-    z: handguardStartZ - effectiveHandguardLength * 0.55,
+    z: handguardStartZ - Math.min(0.048, effectiveHandguardLength * 0.24),
   };
   let socketHandLForward = { x: 0, y: 0, z: -1 };
   let socketHandLUp = { x: -sinCradle, y: cosCradle, z: 0 };
@@ -370,7 +370,11 @@ export function resolveMechanicalConstraints(config: WeaponConfig): ResolvedMech
       minSafeZ,
       handguardStartZ - (effectiveUnderbarrel === 'bipod' ? 0.018 : 0.024)
     );
-    const defaultZ = clamp(handguardStartZ - effectiveHandguardLength * 0.55, minSafeZ, maxSafeZ);
+    const defaultZ = clamp(
+      handguardStartZ - Math.min(0.048, effectiveHandguardLength * 0.24),
+      minSafeZ,
+      maxSafeZ
+    );
 
     const attMinZ =
       effectiveUnderbarrel === 'tactical_light'
