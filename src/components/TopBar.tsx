@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Blocks,
   Check,
   ChevronDown,
   Download,
@@ -34,6 +35,7 @@ interface Props {
   onSelectPreset: (preset: StarterPreset) => void;
   onExportGLB: (quality?: GlbExportQuality) => void;
   onExportGodotScene: (quality?: GlbExportQuality) => void;
+  onDownloadGodotPlugin: () => void;
   onSaveJSON: () => void;
   onSaveRigDebugJSON: () => void;
   onLoadJSON: (file: File) => void;
@@ -57,6 +59,7 @@ export function TopBar({
   onSelectPreset,
   onExportGLB,
   onExportGodotScene,
+  onDownloadGodotPlugin,
   onSaveJSON,
   onSaveRigDebugJSON,
   onLoadJSON,
@@ -275,6 +278,18 @@ export function TopBar({
           )}
         </div>
 
+        <button
+          type="button"
+          onClick={onDownloadGodotPlugin}
+          aria-label="Download Godot 4.7 Studio Plugin (.zip)"
+          title="Download Godot 4.7 Web Studio Plugin (.zip) — Mixamo 1-GLB merger, AnimationTree, Weapon Rig FX, Multi-Camera & InputMap"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#242B38] bg-[#141821] px-2.5 text-xs font-medium text-[#C8D0DC] hover:border-[#F59E0B]/60 hover:text-[#F3F5F8] transition-colors whitespace-nowrap"
+        >
+          <Blocks className="h-3.5 w-3.5 text-[#34d399] shrink-0" />
+          <span className="hidden xl:inline">Godot 4.7 Plugin</span>
+          <span className="hidden sm:inline xl:hidden">Plugin</span>
+        </button>
+
         <div ref={exportMenuRef} className="relative flex items-center shrink-0">
           <div className="inline-flex h-9 items-stretch overflow-hidden rounded-lg bg-[#F59E0B] text-[#0B0D10] shadow-sm">
             <button
@@ -397,6 +412,22 @@ export function TopBar({
                   </span>
                   <span className="text-[10px] text-[#7E899B]">
                     .glb + .json + preview.png + .tscn/.gd
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    onDownloadGodotPlugin();
+                  }}
+                  className="flex w-full flex-col items-center rounded-md border border-[#263532] bg-[#141D1D] px-2.5 py-1.5 text-center hover:border-[#34d399]/60 hover:bg-[#192625] transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EDF0F5]">
+                    <Blocks className="h-3.5 w-3.5 text-[#34d399]" />
+                    <span>Download Godot 4.7 Plugin (.zip)</span>
+                  </span>
+                  <span className="text-[10px] text-[#8DA8A1]">
+                    Web Studio · Mixamo 1-GLB · Weapon FX &amp; Cameras
                   </span>
                 </button>
               </div>

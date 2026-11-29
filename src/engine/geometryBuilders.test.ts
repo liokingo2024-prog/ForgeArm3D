@@ -650,28 +650,38 @@ test('exported binary GLB embeds metadata and 42 hand bone rotations in WeaponRo
     rotation_order: string;
     right_wrist: {
       position: number[];
+      local_position: number[];
       world_position: number[];
       rotation: number[];
       rotation_deg: number[];
       quaternion: number[];
+      local_quaternion: number[];
+      world_quaternion: number[];
     };
     left_wrist: {
       position: number[];
+      local_position: number[];
       world_position: number[];
       rotation: number[];
       rotation_deg: number[];
       quaternion: number[];
+      local_quaternion: number[];
+      world_quaternion: number[];
     };
     bones: Record<
       string,
       {
+        parent: string;
         position: number[];
+        local_position: number[];
         world_position: number[];
         right_hand_position: number[];
         bone_length_m: number;
         rotation: number[];
         rotation_deg: number[];
         quaternion: number[];
+        local_quaternion: number[];
+        world_quaternion: number[];
       }
     >;
   };
@@ -681,7 +691,44 @@ test('exported binary GLB embeds metadata and 42 hand bone rotations in WeaponRo
   assert.equal(Object.keys(handBoneRotations.bones).length, 42);
   assert.equal(handBoneRotations.right_wrist.world_position.length, 3);
   assert.equal(handBoneRotations.left_wrist.world_position.length, 3);
+  assert.deepEqual(handBoneRotations.right_wrist.local_position, [0, 0.255, 0]);
+  assert.deepEqual(handBoneRotations.left_wrist.local_position, [0, 0.255, 0]);
+  assert.equal(handBoneRotations.right_wrist.local_quaternion.length, 4);
+  assert.equal(handBoneRotations.left_wrist.local_quaternion.length, 4);
   assert.equal(handBoneRotations.bones.LeftHandMiddle1.right_hand_position.length, 3);
+
+  for (const [bName, bEntry] of Object.entries(handBoneRotations.bones)) {
+    assert.equal(bEntry.local_position.length, 3, `${bName} missing local_position`);
+    assert.equal(bEntry.local_quaternion.length, 4, `${bName} missing local_quaternion`);
+    assert.equal(bEntry.world_position.length, 3, `${bName} missing world_position`);
+    assert.equal(bEntry.world_quaternion.length, 4, `${bName} missing world_quaternion`);
+  }
+
+  // Verify connected local_position/local_quaternion replay from RightHand & LeftHand in exported GLB
+  for (const side of ['Right', 'Left'] as const) {
+    const wrist = handBoneRotations.bones[`${side}Hand`];
+    assert.deepEqual(wrist.local_position, [0, 0.255, 0]);
+    const wristMat = new THREE.Matrix4().compose(
+      new THREE.Vector3(...wrist.world_position),
+      new THREE.Quaternion(...wrist.world_quaternion),
+      new THREE.Vector3(1, 1, 1)
+    );
+    for (const finger of MIXAMO_FINGERS) {
+      let curMat = wristMat.clone();
+      for (let p = 1; p <= 4; p++) {
+        const b = handBoneRotations.bones[`${side}Hand${finger}${p}`];
+        curMat = curMat.multiply(
+          new THREE.Matrix4().compose(
+            new THREE.Vector3(...b.local_position),
+            new THREE.Quaternion(...b.local_quaternion),
+            new THREE.Vector3(1, 1, 1)
+          )
+        );
+        const pos = new THREE.Vector3().setFromMatrixPosition(curMat);
+        assert.ok(pos.distanceTo(new THREE.Vector3(...b.world_position)) < 0.001);
+      }
+    }
+  }
 
   const gripRNode = (gltf.nodes ?? []).find((n) => n.name === 'Socket_Grip_Right');
   const gripLNode = (gltf.nodes ?? []).find((n) => n.name === 'Socket_Grip_Left');

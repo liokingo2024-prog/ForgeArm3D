@@ -59,6 +59,10 @@ import {
   generateGodotScriptGd,
   slugifyWeaponName,
 } from './utils/godotExporter';
+import {
+  buildGodotPluginZip,
+  GODOT_PLUGIN_ZIP_FILENAME,
+} from './utils/godotPluginBuilder';
 import { CloudSavedBuildView } from './utils/cloudPayload';
 
 export default function App() {
@@ -503,6 +507,30 @@ export default function App() {
     [executeExportGodotScene, requireSignedInForExport]
   );
 
+  const handleDownloadGodotPlugin = useCallback(() => {
+    try {
+      const zipBytes = buildGodotPluginZip();
+      const zipBlob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = GODOT_PLUGIN_ZIP_FILENAME;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      addToast(
+        `Downloaded ${GODOT_PLUGIN_ZIP_FILENAME} (${formatExportByteSize(zipBlob.size)}) — extract addons/ into Godot 4.7 res://`,
+        'success'
+      );
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'Godot 4.7 plugin download failed',
+        'warning'
+      );
+    }
+  }, [addToast]);
+
   const executeSaveJSON = useCallback(() => {
     const cfg = liveConfigRef.current;
     const solved = resolveMechanicalConstraints(cfg);
@@ -613,6 +641,7 @@ export default function App() {
         onSelectPreset={handleSelectPreset}
         onExportGLB={handleExportGLB}
         onExportGodotScene={handleExportGodotScene}
+        onDownloadGodotPlugin={handleDownloadGodotPlugin}
         onSaveJSON={handleSaveJSON}
         onSaveRigDebugJSON={handleSaveRigDebugJSON}
         onLoadJSON={handleLoadJSON}

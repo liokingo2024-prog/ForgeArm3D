@@ -1,0 +1,770 @@
+@tool
+extends Node
+
+## Zero-Dependency Non-Blocking Local HTTP + JSON Bridge Server v3.2 for Aether Web Studio.
+## Streams live reasoning & response tokens to the Web UI and supports 1-click Retry Step.
+
+signal server_status_changed(running: bool, url: String)
+
+const WEB_HTML_PATH := "res://addons/codesage_gai/web/index.html"
+const BASE_PORT := 47200
+const MAX_PORT := 47210
+
+const SSE_PUSH_INTERVAL_MS := 180
+const SSE_HEARTBEAT_MS := 10000
+const SSE_MAX_BACKLOG_BYTES := 8 * 1024 * 1024
+const MAX_SSE_CLIENTS := 4
+
+var _config: RefCounted
+var _backup: RefCounted
+var _tools: RefCounted
+var _agent: Node
+var _context: RefCounted
+var _llm: Node
+var _mcp_server: Node = null
+
+var _tcp: TCPServer = null
+var _port: int = BASE_PORT
+var _running: bool = false
+var _clients: Array[Dictionary] = []
+
+var _state_seq: int = 1
+var _timeline: Array[Dictionary] = []
+var _traces: Array[Dictionary] = []
+var _phase: String = "Ready"
+var _sub_status: String = ""
+var _is_busy: bool = false
+var _current_step: int = 0
+var _max_steps: int = 0
+var _tokens_in: int = 0
+var _tokens_out: int = 0
+var _ctx_used: int = 1200
+var _ctx_limit: int = 1000000
+var _ctx_msgs: int = 0
+var _stream_text: String = ""
+var _stream_reasoning: String = ""
+var _pending_approval: Dictionary = {}
+var _last_fetch_result: Dictionary = {}
+var _last_test_result: Dictionary = {}
+
+
+func set_mcp_server(mcp: Node) -> void:
+	_mcp_server = mcp
+	if _mcp_server != null and not _mcp_server.mcp_status_changed.is_connected(_on_mcp_status):
+		_mcp_server.mcp_status_changed.connect(_on_mcp_status)
+	if _mcp_server != null and not _mcp_server.mcp_call_logged.is_connected(_on_mcp_call):
+		_mcp_server.mcp_call_logged.connect(_on_mcp_call)
+
+
+func _on_mcp_status(_running: bool, _url: String) -> void:
+	_bump_seq()
+
+
+func _on_mcp_call(tool_name: String, ok: bool) -> void:
+	_traces.append({
+		"time": Time.get_time_string_from_system(),
+		"tag": "OK" if ok else "ERR",
+		"message": "Antigravity MCP -> %s (ok=%s)" % [tool_name, str(ok)],
+	})
+	while _traces.size() > 150:
+		_traces.pop_front()
+	_bump_seq()
+
+
+func setup(config: RefCounted, backup: RefCounted, tools: RefCounted, agent: Node, context: RefCounted, llm: Node) -> void:
+	_config = config
+	_backup = backup
+	_tools = tools
+	_agent = agent
+	_context = context
+	_llm = llm
+	_max_steps = int(_config.max_steps)
+	_ctx_limit = int(_config.get_context_window_limit())
+	_connect_agent_signals()
+	_load_session()
+
+
+func get_url() -> String:
+	return "http://127.0.0.1:%d" % _port
+
+
+func is_running() -> bool:
+	return _running
+
+
+func start_server() -> void:
+	stop_server()
+	_tcp = TCPServer.new()
+	for p in range(BASE_PORT, MAX_PORT + 1):
+		var err: Error = _tcp.listen(p, "127.0.0.1")
+		if err == OK:
+			_port = p
+			_running = true
+			server_status_changed.emit(true, get_url())
+			return
+	_running = false
+	server_status_changed.emit(false, "")
+
+
+func stop_server() -> void:
+	_save_session()
+	for c in _clients:
+		var peer: StreamPeerTCP = c["peer"] as StreamPeerTCP
+		if peer != null:
+			peer.disconnect_from_host()
+	_clients.clear()
+	if _tcp != null:
+		_tcp.stop()
+		_tcp = null
+	_running = false
+	server_status_changed.emit(false, "")
+
+
+func _process(_delta: float) -> void:
+	if not _running or _tcp == null:
+		return
+
+	while _tcp.is_connection_available():
+		var peer: StreamPeerTCP = _tcp.take_connection()
+		if peer != null:
+			peer.set_no_delay(true)
+			_clients.append({
+				"peer": peer,
+				"rx": PackedByteArray(),
+				"tx": PackedByteArray(),
+				"tx_offset": 0,
+				"handled": false,
+				"sse": false,
+				"last_seq": -1,
+				"last_push_ms": 0,
+				"last_heartbeat_ms": 0,
+				"created_ms": Time.get_ticks_msec(),
+			})
+
+	_trim_sse_clients()
+
+	var now_ms: int = Time.get_ticks_msec()
+	var i: int = _clients.size() - 1
+	while i >= 0:
+		var c: Dictionary = _clients[i]
+		var peer: StreamPeerTCP = c["peer"] as StreamPeerTCP
+		peer.poll()
+		var st: int = peer.get_status()
+		var is_sse: bool = bool(c.get("sse", false))
+		var age_ms: int = now_ms - int(c["created_ms"])
+
+		if st == StreamPeerTCP.STATUS_ERROR or st == StreamPeerTCP.STATUS_NONE or (not is_sse and age_ms > 30000):
+			peer.disconnect_from_host()
+			_clients.remove_at(i)
+			i -= 1
+			continue
+
+		if not bool(c["handled"]):
+			var avail: int = peer.get_available_bytes()
+			if avail > 0:
+				var got: Array = peer.get_partial_data(avail)
+				if int(got[0]) == OK and got[1] is PackedByteArray:
+					var rx: PackedByteArray = c["rx"] as PackedByteArray
+					rx.append_array(got[1] as PackedByteArray)
+					c["rx"] = rx
+			var req_dict: Dictionary = _try_parse_http_request(c["rx"] as PackedByteArray)
+			if not req_dict.is_empty():
+				c["handled"] = true
+				if str(req_dict.get("method", "")) == "GET" and str(req_dict.get("path", "")) == "/api/events":
+					_start_sse_client(c, now_ms)
+				else:
+					c["tx"] = _handle_http_request(req_dict)
+					c["tx_offset"] = 0
+
+		if bool(c["handled"]) and bool(c.get("sse", false)):
+			_queue_sse_frames(c, now_ms)
+
+		if bool(c["handled"]):
+			var tx: PackedByteArray = c["tx"] as PackedByteArray
+			var off: int = int(c["tx_offset"])
+			var writes: int = 0
+			var tx_failed: bool = false
+			while off < tx.size() and writes < 8:
+				var chunk: PackedByteArray = tx.slice(off, mini(tx.size(), off + 65536))
+				var sent: Array = peer.put_partial_data(chunk)
+				if int(sent[0]) == OK:
+					var n_sent: int = int(sent[1])
+					off += n_sent
+					c["tx_offset"] = off
+					writes += 1
+					if n_sent <= 0:
+						break
+				else:
+					tx_failed = true
+					break
+			if tx_failed:
+				peer.disconnect_from_host()
+				_clients.remove_at(i)
+				i -= 1
+				continue
+			if int(c["tx_offset"]) >= tx.size():
+				if bool(c.get("sse", false)):
+					c["tx"] = PackedByteArray()
+					c["tx_offset"] = 0
+				else:
+					peer.disconnect_from_host()
+					_clients.remove_at(i)
+		i -= 1
+
+
+func _trim_sse_clients() -> void:
+	var indices: Array[int] = []
+	for idx in range(_clients.size()):
+		if bool((_clients[idx] as Dictionary).get("sse", false)):
+			indices.append(idx)
+	while indices.size() > MAX_SSE_CLIENTS:
+		var oldest: int = indices.pop_front()
+		var stale: Dictionary = _clients[oldest]
+		var peer: StreamPeerTCP = stale["peer"] as StreamPeerTCP
+		if peer != null:
+			peer.disconnect_from_host()
+		_clients.remove_at(oldest)
+		for k in range(indices.size()):
+			if indices[k] > oldest:
+				indices[k] -= 1
+
+
+func _start_sse_client(c: Dictionary, now_ms: int) -> void:
+	c["sse"] = true
+	c["tx"] = _build_sse_headers()
+	c["tx_offset"] = 0
+	c["last_seq"] = -1
+	c["last_push_ms"] = now_ms - SSE_PUSH_INTERVAL_MS
+	c["last_heartbeat_ms"] = now_ms
+	c["rx"] = PackedByteArray()
+
+
+func _queue_sse_frames(c: Dictionary, now_ms: int) -> void:
+	var tx: PackedByteArray = c["tx"] as PackedByteArray
+	var backlog: int = tx.size() - int(c["tx_offset"])
+	if backlog > SSE_MAX_BACKLOG_BYTES:
+		return
+	if _state_seq != int(c["last_seq"]) and now_ms - int(c["last_push_ms"]) >= SSE_PUSH_INTERVAL_MS:
+		tx.append_array(_sse_frame("event: state\ndata: %s\n\n" % JSON.stringify(_build_full_state())))
+		c["last_seq"] = _state_seq
+		c["last_push_ms"] = now_ms
+	if now_ms - int(c["last_heartbeat_ms"]) >= SSE_HEARTBEAT_MS:
+		tx.append_array(_sse_frame(": keepalive\n\n"))
+		c["last_heartbeat_ms"] = now_ms
+	c["tx"] = tx
+
+
+func _build_sse_headers() -> PackedByteArray:
+	var hdr: String = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\nAccess-Control-Allow-Origin: *\r\nX-Accel-Buffering: no\r\n\r\n"
+	return hdr.to_utf8_buffer()
+
+
+func _sse_frame(payload: String) -> PackedByteArray:
+	var data: PackedByteArray = payload.to_utf8_buffer()
+	var out: PackedByteArray = ("%x\r\n" % data.size()).to_utf8_buffer()
+	out.append_array(data)
+	out.append_array("\r\n".to_utf8_buffer())
+	return out
+
+
+func _try_parse_http_request(buf: PackedByteArray) -> Dictionary:
+	if buf.size() < 16:
+		return {}
+	var text: String = buf.get_string_from_utf8()
+	var header_end: int = text.find("\r\n\r\n")
+	if header_end == -1:
+		return {}
+
+	var header_part: String = text.substr(0, header_end)
+	var lines: PackedStringArray = header_part.split("\r\n")
+	if lines.is_empty():
+		return {}
+	var req_line: PackedStringArray = lines[0].split(" ")
+	if req_line.size() < 2:
+		return {}
+
+	var method: String = req_line[0].to_upper()
+	var raw_path: String = req_line[1]
+	var path: String = raw_path.split("?")[0]
+	var query: String = raw_path.split("?")[1] if raw_path.contains("?") else ""
+
+	var content_length: int = 0
+	for idx in range(1, lines.size()):
+		var ln: String = lines[idx]
+		var colon: int = ln.find(":")
+		if colon > 0:
+			var k: String = ln.substr(0, colon).strip_edges().to_lower()
+			var v: String = ln.substr(colon + 1).strip_edges()
+			if k == "content-length":
+				content_length = int(v)
+
+	var header_bytes_len: int = (header_part + "\r\n\r\n").to_utf8_buffer().size()
+	if buf.size() < header_bytes_len + content_length:
+		return {}
+
+	var body_bytes: PackedByteArray = buf.slice(header_bytes_len, header_bytes_len + content_length)
+	return {
+		"method": method,
+		"path": path,
+		"query": query,
+		"body": body_bytes.get_string_from_utf8(),
+	}
+
+
+func _handle_http_request(req: Dictionary) -> PackedByteArray:
+	var method: String = str(req["method"])
+	var path: String = str(req["path"])
+	var body_str: String = str(req["body"])
+
+	if method == "OPTIONS":
+		return _build_response(204, "text/plain", PackedByteArray())
+
+	if method == "GET" and (path == "/" or path == "/index.html"):
+		if FileAccess.file_exists(WEB_HTML_PATH):
+			var html: String = FileAccess.get_file_as_string(WEB_HTML_PATH)
+			return _build_response(200, "text/html; charset=utf-8", html.to_utf8_buffer())
+		return _build_response(404, "text/plain", "web/index.html not found".to_utf8_buffer())
+
+	if method == "GET" and path == "/api/state":
+		var q_str: String = str(req.get("query", ""))
+		if q_str.begins_with("since="):
+			var since_seq: int = int(q_str.substr(6))
+			if since_seq == _state_seq:
+				return _json_response(200, {"unchanged": true, "seq": _state_seq})
+		return _json_response(200, _build_full_state())
+
+	if method == "GET" and path == "/api/files":
+		var files: Array[String] = _context.list_project_context_files(300)
+		return _json_response(200, {"ok": true, "files": files})
+
+	if method == "GET" and path == "/api/snapshots":
+		return _json_response(200, {"ok": true, "snapshots": _backup.list_snapshots()})
+
+	if method == "POST":
+		var parsed: Variant = JSON.parse_string(body_str) if not body_str.is_empty() else {}
+		var data: Dictionary = parsed if parsed is Dictionary else {}
+
+		if path == "/api/prompt":
+			var prompt_txt: String = str(data.get("prompt", "")).strip_edges()
+			var ctx_flags: Dictionary = data.get("context", {}) if data.get("context") is Dictionary else {}
+			var pinned: Array[String] = []
+			var raw_pinned: Variant = data.get("pinned_files", [])
+			if raw_pinned is Array:
+				for p in raw_pinned:
+					pinned.append(str(p))
+			var atts: Array[Dictionary] = []
+			var raw_atts: Variant = data.get("attachments", [])
+			if raw_atts is Array:
+				for item in (raw_atts as Array):
+					if item is Dictionary:
+						atts.append((item as Dictionary).duplicate(true))
+			_agent.start_user_turn(prompt_txt, ctx_flags, pinned, atts)
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/stop":
+			_agent.cancel_run()
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/retry":
+			_agent.retry_last_step()
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/clear":
+			_timeline.clear()
+			_agent.clear_session()
+			_save_session()
+			_bump_seq()
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/compact":
+			var msg: String = str(_agent.compact_context())
+			_save_session()
+			_bump_seq()
+			return _json_response(200, {"ok": true, "message": msg})
+
+		if path == "/api/approve":
+			_agent.approve_pending_tool(str(data.get("call_id", "")))
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/always_allow":
+			_agent.always_allow_pending_category(str(data.get("call_id", "")))
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/reject":
+			_agent.reject_pending_tool(str(data.get("call_id", "")))
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/config":
+			_apply_config_update(data)
+			return _json_response(200, {"ok": true, "state": _build_full_state()})
+
+		if path == "/api/fetch_models":
+			if data.has("provider_id") or data.has("api_key") or data.has("custom_url"):
+				_apply_config_update(data)
+			var pid: String = str(data.get("provider_id", _config.provider_id))
+			_last_fetch_result = {"status": "fetching", "provider_id": pid}
+			_bump_seq()
+			_llm.fetch_models(_config, pid)
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/test_connection":
+			if data.has("provider_id") or data.has("api_key") or data.has("model"):
+				_apply_config_update(data)
+			_last_test_result = {"status": "testing"}
+			_bump_seq()
+			_llm.test_connection(_config)
+			return _json_response(200, {"ok": true})
+
+		if path == "/api/restore":
+			var res: Dictionary = _backup.restore_snapshot(str(data.get("snapshot_id", "")))
+			_bump_seq()
+			return _json_response(200, res)
+
+		if path == "/api/clear_snapshots":
+			_backup.clear_all_snapshots()
+			_bump_seq()
+			return _json_response(200, {"ok": true})
+
+	return _json_response(404, {"ok": false, "error": "Unknown route: " + path})
+
+
+func _apply_config_update(data: Dictionary) -> void:
+	if data.has("provider_id"):
+		_config.set_provider(str(data["provider_id"]))
+	var pid: String = str(_config.provider_id)
+	if data.has("restore_key_index"):
+		var rki_raw: Variant = data["restore_key_index"]
+		if rki_raw is int or rki_raw is float:
+			_config.restore_api_key(int(rki_raw), pid)
+	if data.has("api_key"):
+		var k: String = str(data["api_key"])
+		if not k.begins_with("••••"):
+			_config.set_api_key(k, pid)
+	if data.has("firecrawl_api_key"):
+		var fk: String = str(data["firecrawl_api_key"])
+		if not fk.begins_with("••••"):
+			_config.set_firecrawl_api_key(fk)
+	if data.has("model"):
+		_config.set_model(str(data["model"]))
+	if data.has("context_window"):
+		var cw_raw: Variant = data["context_window"]
+		var cw: int = int(cw_raw) if (cw_raw is int or cw_raw is float) else 0
+		_config.set_context_override(str(_config.model), maxi(0, cw))
+	if data.has("custom_url"):
+		_config.set_custom_url(str(data["custom_url"]), pid)
+	if data.has("reasoning_level"):
+		_config.reasoning_level = str(data["reasoning_level"])
+	if data.has("reasoning_budget"):
+		var rb_raw: Variant = data["reasoning_budget"]
+		var rb: int = int(rb_raw) if (rb_raw is int or rb_raw is float) else int(_config.reasoning_budget)
+		_config.reasoning_budget = clampi(rb, 256, 262144)
+	if data.has("agent_mode"):
+		var am: String = str(data["agent_mode"]).to_lower()
+		if am in ["plan", "act", "yolo"]:
+			_config.agent_mode = am
+			if am == "yolo":
+				_config.autonomy_mode = 1
+	if data.has("autonomy_mode"):
+		_config.autonomy_mode = int(data["autonomy_mode"])
+	if data.has("temperature"):
+		_config.temperature = float(data["temperature"])
+	if data.has("max_tokens"):
+		_config.max_tokens = int(data["max_tokens"])
+	if data.has("max_steps"):
+		_config.max_steps = maxi(0, int(data["max_steps"]))
+		_max_steps = int(_config.max_steps)
+	if data.has("mcp_enabled"):
+		_config.mcp_enabled = bool(data["mcp_enabled"])
+	if data.has("mcp_port"):
+		_config.mcp_port = clampi(int(data["mcp_port"]), 1024, 65535)
+	if data.has("permissions") and data["permissions"] is Dictionary:
+		var perms: Dictionary = data["permissions"] as Dictionary
+		for cat in perms.keys():
+			_config.category_auto_approve[cat] = bool(perms[cat])
+	_config.save_all()
+	if is_instance_valid(_mcp_server):
+		_mcp_server.sync_with_config()
+	_agent._emit_context_meter()
+	_ctx_limit = int(_config.get_context_window_limit())
+	_bump_seq()
+
+
+func _build_full_state() -> Dictionary:
+	var ver: Dictionary = Engine.get_version_info()
+	var root: Node = EditorInterface.get_edited_scene_root()
+	var scene_name: String = root.scene_file_path.get_file() if (root != null and not root.scene_file_path.is_empty()) else (str(root.name) if root != null else "No Scene Open")
+
+	var providers_out: Array[Dictionary] = []
+	for pid in _config.PROVIDERS.keys():
+		var pinfo: Dictionary = _config.PROVIDERS[pid]
+		var has_key: bool = not str(_config.get_api_key(pid)).is_empty()
+		providers_out.append({
+			"id": pid,
+			"label": str(pinfo.get("label", pid)),
+			"base_url": str(pinfo.get("base_url", "")),
+			"custom_url": str(_config.get_custom_url(pid)),
+			"default_model": str(pinfo.get("default_model", "")),
+			"requires_key": bool(pinfo.get("requires_key", true)),
+			"key_hint": str(pinfo.get("key_hint", "")),
+			"has_key": has_key,
+			"cached_models": _config.get_cached_models(pid),
+		})
+
+	return {
+		"seq": _state_seq,
+		"godot_version": "%s.%s.%s" % [str(ver.get("major", 4)), str(ver.get("minor", 7)), str(ver.get("patch", 0))],
+		"active_scene": scene_name,
+		"is_busy": _is_busy,
+		"phase": _phase,
+		"sub_status": _sub_status,
+		"current_step": _current_step,
+		"max_steps": _max_steps,
+		"tokens_in": _tokens_in,
+		"tokens_out": _tokens_out,
+		"ctx_used": _ctx_used,
+		"ctx_limit": _ctx_limit,
+		"ctx_msgs": _ctx_msgs,
+		"stream_text": _stream_text,
+		"stream_reasoning": _stream_reasoning,
+		"pending_approval": _pending_approval,
+		"timeline": _timeline,
+		"traces": _traces,
+		"snapshots": _backup.list_snapshots(),
+		"last_fetch": _last_fetch_result,
+		"last_test": _last_test_result,
+		"config": {
+			"provider_id": str(_config.provider_id),
+			"model": str(_config.model),
+			"reasoning_level": str(_config.reasoning_level),
+			"reasoning_budget": int(_config.reasoning_budget),
+			"key_history_masked": _config.get_keys_history_masked(),
+			"model_history": _config.model_history.duplicate(true),
+			"url_history": _config.url_history.duplicate(true),
+			"agent_mode": str(_config.agent_mode),
+			"autonomy_mode": int(_config.autonomy_mode),
+			"has_rules_file": FileAccess.file_exists("res://.aetherrules") or FileAccess.file_exists("res://.clinerules"),
+			"temperature": float(_config.temperature),
+			"max_tokens": int(_config.max_tokens),
+			"max_steps": int(_config.max_steps),
+			"context_window": int(_config.get_context_override(str(_config.model))),
+			"context_window_auto": int(_config.get_default_context_window_limit(str(_config.model))),
+			"context_overrides": _config.context_overrides.duplicate(true),
+			"has_firecrawl_key": not str(_config.get_firecrawl_api_key()).is_empty(),
+			"mcp_enabled": bool(_config.mcp_enabled),
+			"mcp_port": int(_config.mcp_port),
+			"mcp_running": is_instance_valid(_mcp_server) and bool(_mcp_server.is_running()),
+			"mcp_url": _mcp_server.get_url() if is_instance_valid(_mcp_server) else ("http://127.0.0.1:%d/mcp" % int(_config.mcp_port)),
+			"mcp_calls": _mcp_server.get_call_count() if is_instance_valid(_mcp_server) else 0,
+			"permissions": _config.category_auto_approve.duplicate(true),
+		},
+		"providers": providers_out,
+	}
+
+
+func _connect_agent_signals() -> void:
+	_agent.run_started.connect(func() -> void:
+		_is_busy = true
+		_phase = "Starting agent..."
+		_sub_status = "Collecting Godot editor context..."
+		_bump_seq()
+	)
+	_agent.run_finished.connect(func(_summary: String) -> void:
+		_is_busy = false
+		_stream_text = ""
+		_stream_reasoning = ""
+		_bump_seq()
+	)
+	_agent.status_changed.connect(func(phase: String, sub: String, busy: bool) -> void:
+		_phase = phase
+		_sub_status = sub
+		_is_busy = busy
+		_bump_seq()
+	)
+	_agent.stream_updated.connect(func(stxt: String, sreason: String) -> void:
+		_stream_text = stxt
+		_stream_reasoning = sreason
+		_bump_seq()
+	)
+	_agent.step_progress_changed.connect(func(cur: int, max_s: int) -> void:
+		_current_step = cur
+		_max_steps = max_s
+		_bump_seq()
+	)
+	_agent.usage_updated.connect(func(tin: int, tout: int, steps: int) -> void:
+		_tokens_in = tin
+		_tokens_out = tout
+		_current_step = steps
+		_bump_seq()
+	)
+	_agent.context_updated.connect(func(used: int, lim: int, cnt: int) -> void:
+		_ctx_used = used
+		_ctx_limit = lim
+		_ctx_msgs = cnt
+		_bump_seq()
+	)
+	_agent.approval_state_changed.connect(func(pending: Dictionary) -> void:
+		_pending_approval = pending.duplicate(true)
+		_bump_seq()
+	)
+	_agent.message_added.connect(func(role: String, text: String, reasoning: String) -> void:
+		_timeline.append({
+			"kind": "message",
+			"id": "msg_%d" % _timeline.size(),
+			"role": role,
+			"text": text,
+			"reasoning": reasoning,
+			"time": Time.get_time_string_from_system().left(5),
+		})
+		_save_session()
+		_bump_seq()
+	)
+	_agent.error_occurred.connect(func(err_text: String) -> void:
+		_timeline.append({
+			"kind": "message",
+			"id": "err_%d" % _timeline.size(),
+			"role": "error",
+			"text": err_text,
+			"reasoning": "",
+			"time": Time.get_time_string_from_system().left(5),
+		})
+		_save_session()
+		_bump_seq()
+	)
+	_agent.tool_call_requested.connect(func(call_info: Dictionary, needs_approval: bool) -> void:
+		_timeline.append({
+			"kind": "tool",
+			"id": str(call_info.get("id", "")),
+			"name": str(call_info.get("name", "")),
+			"category": str(call_info.get("category", "")),
+			"arguments": call_info.get("arguments", {}),
+			"needs_approval": needs_approval,
+			"status": "approval" if needs_approval else "running",
+			"result": null,
+			"started_ms": Time.get_ticks_msec(),
+			"elapsed_ms": 0,
+		})
+		_bump_seq()
+	)
+	_agent.tool_call_completed.connect(func(call_id: String, res: Dictionary) -> void:
+		for item in _timeline:
+			if str(item.get("kind", "")) == "tool" and str(item.get("id", "")) == call_id:
+				item["needs_approval"] = false
+				item["result"] = res
+				item["elapsed_ms"] = maxi(1, Time.get_ticks_msec() - int(item.get("started_ms", 0)))
+				if bool(res.get("rejected", false)):
+					item["status"] = "rejected"
+				elif bool(res.get("ok", false)):
+					item["status"] = "ok"
+				else:
+					item["status"] = "error"
+				break
+		_save_session()
+		_bump_seq()
+	)
+	_agent.trace_logged.connect(func(tag: String, msg: String) -> void:
+		_traces.append({
+			"time": Time.get_time_string_from_system(),
+			"tag": tag,
+			"message": msg,
+		})
+		while _traces.size() > 150:
+			_traces.pop_front()
+		_bump_seq()
+	)
+	_llm.models_fetched.connect(func(res: Dictionary) -> void:
+		var pid: String = str(res.get("provider_id", _config.provider_id))
+		if bool(res.get("ok", false)):
+			var fetched: Array[String] = []
+			var raw: Variant = res.get("models", [])
+			if raw is Array:
+				for m in raw:
+					fetched.append(str(m))
+			_config.set_cached_models(pid, fetched)
+		_last_fetch_result = res.duplicate(true)
+		_bump_seq()
+	)
+	_llm.connection_tested.connect(func(res: Dictionary) -> void:
+		_last_test_result = res.duplicate(true)
+		_bump_seq()
+	)
+
+
+func _get_session_path() -> String:
+	var proj_hash: String = ProjectSettings.globalize_path("res://").md5_text().left(12)
+	return "user://codesage_gai/sessions/session_%s.json" % proj_hash
+
+
+func _save_session() -> void:
+	if _agent == null:
+		return
+	var dir_abs: String = ProjectSettings.globalize_path("user://codesage_gai/sessions")
+	DirAccess.make_dir_recursive_absolute(dir_abs)
+	var trimmed_tl: Array[Dictionary] = []
+	var start_idx: int = maxi(0, _timeline.size() - 200)
+	for idx in range(start_idx, _timeline.size()):
+		trimmed_tl.append(_timeline[idx])
+	var payload: Dictionary = {
+		"version": 1,
+		"saved_at": Time.get_datetime_string_from_system(),
+		"timeline": trimmed_tl,
+		"agent": _agent.export_session_state(),
+	}
+	var f: FileAccess = FileAccess.open(_get_session_path(), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(payload))
+		f.close()
+
+
+func _load_session() -> void:
+	if _agent == null:
+		return
+	var spath: String = _get_session_path()
+	if not FileAccess.file_exists(spath):
+		var legacy_path: String = spath.replace("user://codesage_gai/", "user://aether_agent/")
+		if FileAccess.file_exists(legacy_path):
+			spath = legacy_path
+		else:
+			return
+	var raw: String = FileAccess.get_file_as_string(spath)
+	if raw.strip_edges().is_empty():
+		return
+	var parsed: Variant = JSON.parse_string(raw)
+	if not (parsed is Dictionary):
+		return
+	var d: Dictionary = parsed as Dictionary
+	_timeline.clear()
+	var raw_tl: Variant = d.get("timeline", [])
+	if raw_tl is Array:
+		for item in raw_tl:
+			if item is Dictionary:
+				var copy_item: Dictionary = (item as Dictionary).duplicate(true)
+				if str(copy_item.get("kind", "")) == "tool" and (str(copy_item.get("status", "")) == "running" or str(copy_item.get("status", "")) == "approval"):
+					copy_item["status"] = "error"
+					copy_item["needs_approval"] = false
+				_timeline.append(copy_item)
+	var agent_data: Variant = d.get("agent", {})
+	if agent_data is Dictionary:
+		_agent.import_session_state(agent_data as Dictionary)
+		var ad: Dictionary = agent_data as Dictionary
+		_tokens_in = int(ad.get("total_input_tokens", 0))
+		_tokens_out = int(ad.get("total_output_tokens", 0))
+		_current_step = int(ad.get("current_step", 0))
+	_bump_seq()
+
+
+func _bump_seq() -> void:
+	_state_seq += 1
+
+
+func _json_response(code: int, payload: Dictionary) -> PackedByteArray:
+	return _build_response(code, "application/json; charset=utf-8", JSON.stringify(payload).to_utf8_buffer())
+
+
+func _build_response(code: int, content_type: String, body: PackedByteArray) -> PackedByteArray:
+	var reason: String = "OK" if code == 200 else ("No Content" if code == 204 else "Not Found")
+	var hdr: String = "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % [
+		code, reason, content_type, body.size()
+	]
+	var out: PackedByteArray = hdr.to_utf8_buffer()
+	out.append_array(body)
+	return out

@@ -49,9 +49,12 @@ function eulerToDegTuple(e: THREE.Euler): [number, number, number] {
   return [round2(e.x * k), round2(e.y * k), round2(e.z * k)];
 }
 
+const MIXAMO_FOREARM_LENGTH_M = 0.255;
+
 interface JointChainInput {
   wrist: THREE.Vector3;
   wristPalmHint: THREE.Vector3;
+  forearmOffsetFromWrist: THREE.Vector3;
   fingers: Record<
     MixamoFingerTitle,
     {
@@ -147,6 +150,26 @@ function buildHandBonesFromJoints(
     round4(wristQuat.w),
   ];
 
+  const forearmPos = input.wrist.clone().add(input.forearmOffsetFromWrist);
+  const forearmY = input.wrist.clone().sub(forearmPos).normalize();
+  let forearmZ = wristZ.clone().addScaledVector(forearmY, -wristZ.dot(forearmY));
+  if (forearmZ.lengthSq() < 1e-6) {
+    forearmZ = wristX.clone().addScaledVector(forearmY, -wristX.dot(forearmY));
+  }
+  if (forearmZ.lengthSq() < 1e-6) {
+    const fb = Math.abs(forearmY.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    forearmZ = fb.addScaledVector(forearmY, -fb.dot(forearmY));
+  }
+  forearmZ.normalize();
+  const forearmX = new THREE.Vector3().crossVectors(forearmY, forearmZ).normalize();
+  forearmZ.crossVectors(forearmX, forearmY).normalize();
+  const forearmQuat = new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(forearmX, forearmY, forearmZ)
+  );
+  const forearmInv = forearmQuat.clone().invert();
+  const wristLocalPos = input.wrist.clone().sub(forearmPos).applyQuaternion(forearmInv);
+  const wristLocalQuat = forearmInv.clone().multiply(wristQuat).normalize();
+
   const palmLengthM = round4(middleKnuckle.distanceTo(input.wrist));
 
   bones[wristName] = {
@@ -157,9 +180,16 @@ function buildHandBonesFromJoints(
     finger: 'wrist',
     phalanx: 0,
     position: [round4(input.wrist.x), round4(input.wrist.y), round4(input.wrist.z)],
+    local_position: [round4(wristLocalPos.x), round4(wristLocalPos.y), round4(wristLocalPos.z)],
     rotation: wristRotRad,
     rotation_deg: wristRotDeg,
     quaternion: wristQuatArr,
+    local_quaternion: [
+      round4(wristLocalQuat.x),
+      round4(wristLocalQuat.y),
+      round4(wristLocalQuat.z),
+      round4(wristLocalQuat.w),
+    ],
     world_position: [round4(input.wrist.x), round4(input.wrist.y), round4(input.wrist.z)],
     world_rotation: wristRotRad,
     world_rotation_deg: wristRotDeg,
@@ -210,6 +240,18 @@ function buildHandBonesFromJoints(
       const worldPalmNorm = new THREE.Vector3(0, 0, 1).applyQuaternion(worldQuat).normalize();
       const segLenM = nextPos ? round4(nextPos.distanceTo(worldPos)) : 0;
 
+      const localPosTuple: [number, number, number] = [
+        round4(localPos.x),
+        round4(localPos.y),
+        round4(localPos.z),
+      ];
+      const localQuatTuple: [number, number, number, number] = [
+        round4(localQuat.x),
+        round4(localQuat.y),
+        round4(localQuat.z),
+        round4(localQuat.w),
+      ];
+
       bones[boneName] = {
         name: boneName,
         mixamo_name: `${MIXAMO_BONE_PREFIX}${boneName}`,
@@ -217,10 +259,12 @@ function buildHandBonesFromJoints(
         hand,
         finger: fingerKey,
         phalanx,
-        position: [round4(localPos.x), round4(localPos.y), round4(localPos.z)],
+        position: localPosTuple,
+        local_position: [...localPosTuple],
         rotation: [round4(localEuler.x), round4(localEuler.y), round4(localEuler.z)],
         rotation_deg: eulerToDegTuple(localEuler),
-        quaternion: [round4(localQuat.x), round4(localQuat.y), round4(localQuat.z), round4(localQuat.w)],
+        quaternion: localQuatTuple,
+        local_quaternion: [...localQuatTuple],
         world_position: [round4(worldPos.x), round4(worldPos.y), round4(worldPos.z)],
         world_rotation: [round4(worldEuler.x), round4(worldEuler.y), round4(worldEuler.z)],
         world_rotation_deg: eulerToDegTuple(worldEuler),
@@ -309,6 +353,9 @@ export function resolveMixamoHandRig(
     wrist: rightWrist,
     // Palmar normal (+Z_hand) points left (-rRight) into the right side of the pistol grip
     wristPalmHint: rRight.clone().negate(),
+    forearmOffsetFromWrist: new THREE.Vector3(0.11, -0.04, 0.227)
+      .normalize()
+      .multiplyScalar(MIXAMO_FOREARM_LENGTH_M),
     fingers: {
       Thumb: {
         points: [
@@ -389,6 +436,9 @@ export function resolveMixamoHandRig(
       wrist: new THREE.Vector3(-(shaftR + 0.015), cy - 0.022 * vLenScale, cz + 0.064),
       // Left palm presses rightward (+X) into the left flank of the vertical foregrip
       wristPalmHint: new THREE.Vector3(1, 0, 0),
+      forearmOffsetFromWrist: new THREE.Vector3(-0.115, -0.125, 0.19)
+        .normalize()
+        .multiplyScalar(MIXAMO_FOREARM_LENGTH_M),
       fingers: {
         Thumb: {
           points: [
@@ -496,6 +546,9 @@ export function resolveMixamoHandRig(
     leftJoints = {
       wrist: cradlePt(wristX, wristY, wristZOff),
       wristPalmHint: palmHint,
+      forearmOffsetFromWrist: new THREE.Vector3(-0.115, -0.125, 0.19)
+        .normalize()
+        .multiplyScalar(MIXAMO_FOREARM_LENGTH_M),
       fingers: {
         Thumb: {
           points: [

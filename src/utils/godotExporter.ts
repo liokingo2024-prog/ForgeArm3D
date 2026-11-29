@@ -752,12 +752,14 @@ export function buildGlbHandBoneRotationsPayload(
       finger: bone.finger,
       phalanx: bone.phalanx,
       position: bone.position,
+      local_position: bone.local_position,
       world_position: bone.world_position,
       right_hand_position: bone.right_hand_position,
       bone_length_m: bone.bone_length_m,
       rotation: bone.rotation,
       rotation_deg: bone.rotation_deg,
       quaternion: bone.quaternion,
+      local_quaternion: bone.local_quaternion,
       world_rotation: bone.world_rotation,
       world_rotation_deg: bone.world_rotation_deg,
       world_quaternion: bone.world_quaternion,
@@ -784,10 +786,12 @@ export function buildGlbHandBoneRotationsPayload(
       bone: 'mixamorig1_RightHand',
       parent: 'mixamorig1_RightForeArm',
       position: rWrist.position,
+      local_position: rWrist.local_position,
       world_position: rWrist.world_position,
       rotation: rWrist.rotation,
       rotation_deg: rWrist.rotation_deg,
       quaternion: rWrist.quaternion,
+      local_quaternion: rWrist.local_quaternion,
       world_rotation: rWrist.world_rotation,
       world_rotation_deg: rWrist.world_rotation_deg,
       world_quaternion: rWrist.world_quaternion,
@@ -796,10 +800,12 @@ export function buildGlbHandBoneRotationsPayload(
       bone: 'mixamorig1_LeftHand',
       parent: 'mixamorig1_LeftForeArm',
       position: lWrist.position,
+      local_position: lWrist.local_position,
       world_position: lWrist.world_position,
       rotation: lWrist.rotation,
       rotation_deg: lWrist.rotation_deg,
       quaternion: lWrist.quaternion,
+      local_quaternion: lWrist.local_quaternion,
       world_rotation: lWrist.world_rotation,
       world_rotation_deg: lWrist.world_rotation_deg,
       world_quaternion: lWrist.world_quaternion,
@@ -887,9 +893,11 @@ export function buildWeaponRigDebugJson(
       finger: bone.finger,
       phalanx: bone.phalanx,
       position: bone.position,
+      local_position: bone.local_position,
       rotation: bone.rotation,
       rotation_deg: bone.rotation_deg,
       quaternion: bone.quaternion,
+      local_quaternion: bone.local_quaternion,
       world_position: bone.world_position,
       world_rotation: bone.world_rotation,
       world_rotation_deg: bone.world_rotation_deg,
@@ -963,10 +971,12 @@ export function buildGlbSocketExtrasMap(
         bone_attach: handRotations.bone_attach,
         wrist_bone: handRotations.right_wrist.bone,
         wrist_position: handRotations.right_wrist.position,
+        wrist_local_position: handRotations.right_wrist.local_position,
         wrist_world_position: handRotations.right_wrist.world_position,
         wrist_rotation: handRotations.right_wrist.rotation,
         wrist_rotation_deg: handRotations.right_wrist.rotation_deg,
         wrist_quaternion: handRotations.right_wrist.quaternion,
+        wrist_local_quaternion: handRotations.right_wrist.local_quaternion,
         bones: filterSide('right'),
       };
     } else {
@@ -1033,11 +1043,15 @@ export function runManifestSelfCheck(
     boneEntries.every(
       (b) =>
         b.position.length === 3 &&
+        b.local_position.length === 3 &&
+        b.local_position.every(Number.isFinite) &&
         b.world_position.length === 3 &&
         b.right_hand_position.length === 3 &&
         Number.isFinite(b.bone_length_m) &&
         b.rotation.length === 3 &&
-        b.quaternion.length === 4
+        b.quaternion.length === 4 &&
+        b.local_quaternion.length === 4 &&
+        b.local_quaternion.every(Number.isFinite)
     );
 
   const attachOk =

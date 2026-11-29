@@ -746,6 +746,10 @@ test('weapon manifest removes Grip_Left, embeds bone_attach & all 42 bone positi
   assert.equal(glbRotPayload.left_wrist.bone, 'mixamorig1_LeftHand');
   assert.equal(glbRotPayload.right_wrist.world_position.length, 3);
   assert.equal(glbRotPayload.left_wrist.world_position.length, 3);
+  assert.deepEqual(glbRotPayload.right_wrist.local_position, [0, 0.255, 0]);
+  assert.deepEqual(glbRotPayload.left_wrist.local_position, [0, 0.255, 0]);
+  assert.equal(glbRotPayload.right_wrist.local_quaternion.length, 4);
+  assert.equal(glbRotPayload.left_wrist.local_quaternion.length, 4);
 
   const meta = buildGodotWeaponMetadata(cfg, m, [0.064, 0.285, 0.92]);
   const glbExtras = buildGlbEmbeddedExtras(meta, cfg, m);
@@ -760,6 +764,8 @@ test('weapon manifest removes Grip_Left, embeds bone_attach & all 42 bone positi
   assert.equal(Object.keys((socketExtras.Socket_Grip_Right as { bones: Record<string, unknown> }).bones).length, 21);
   assert.ok((socketExtras.Socket_Grip_Right as { wrist_rotation_deg: number[] }).wrist_rotation_deg.length === 3);
   assert.ok((socketExtras.Socket_Grip_Right as { wrist_world_position: number[] }).wrist_world_position.length === 3);
+  assert.deepEqual((socketExtras.Socket_Grip_Right as { wrist_local_position: number[] }).wrist_local_position, [0, 0.255, 0]);
+  assert.equal((socketExtras.Socket_Grip_Right as { wrist_local_quaternion: number[] }).wrist_local_quaternion.length, 4);
 });
 
 test('Godot 4.7.2 .tscn, .gd, and PKZIP pack generators emit valid format=3 scene, typed GDScript, and CRC-verified zip', () => {
@@ -958,9 +964,11 @@ test('resolveMixamoHandRig emits mixamorig1_ axes (+Y distal, +Z palmar), BoneAt
       const b = rig.bones[boneName];
       for (const n of [
         ...b.position,
+        ...b.local_position,
         ...b.rotation,
         ...b.rotation_deg,
         ...b.quaternion,
+        ...b.local_quaternion,
         ...b.world_position,
         ...b.world_rotation,
         ...b.world_rotation_deg,
@@ -970,6 +978,11 @@ test('resolveMixamoHandRig emits mixamorig1_ axes (+Y distal, +Z palmar), BoneAt
       ]) {
         assert.ok(Number.isFinite(n), `${entry.label}.${boneName} has non-finite transform component`);
       }
+      const qLocal = new THREE.Quaternion(...b.local_quaternion);
+      assert.ok(
+        Math.abs(qLocal.length() - 1) < 0.002,
+        `${entry.label}.${boneName} local_quaternion is not unit length: ${qLocal.length()}`
+      );
       const fkMat = resolveWorldMat(boneName);
       const fkPos = new THREE.Vector3().setFromMatrixPosition(fkMat);
       const expected = new THREE.Vector3(...b.world_position);
@@ -997,11 +1010,33 @@ test('resolveMixamoHandRig emits mixamorig1_ axes (+Y distal, +Z palmar), BoneAt
       }
     }
 
+    // Verify RightHand/LeftHand local_position & local_quaternion relative to ForeArm,
+    // plus full connected local_position/local_quaternion replay starting from the live wrist.
     for (const side of ['Right', 'Left'] as const) {
       const wristName = `${side}Hand`;
-      assert.equal(rig.bones[wristName].phalanx, 0);
-      assert.equal(rig.bones[wristName].parent, `mixamorig1_${side}ForeArm`);
+      const wristBone = rig.bones[wristName];
+      assert.equal(wristBone.phalanx, 0);
+      assert.equal(wristBone.parent, `mixamorig1_${side}ForeArm`);
+      assert.deepEqual(wristBone.local_position, [0, 0.255, 0]);
+      const wristLocalQ = new THREE.Quaternion(...wristBone.local_quaternion).normalize();
+      const wristWorldQ = new THREE.Quaternion(...wristBone.world_quaternion).normalize();
+      assert.ok(
+        Math.abs(wristLocalQ.dot(wristWorldQ)) < 0.995,
+        `${entry.label}.${wristName} local_quaternion must differ from weapon-world quaternion`
+      );
+      assert.ok(
+        Math.abs(wristLocalQ.w) > 0.85,
+        `${entry.label}.${wristName} wrist-to-forearm bend out of anatomical range (w=${wristLocalQ.w})`
+      );
+
+      const wristLiveMat = new THREE.Matrix4().compose(
+        new THREE.Vector3(...wristBone.world_position),
+        wristWorldQ,
+        new THREE.Vector3(1, 1, 1)
+      );
+
       for (const finger of MIXAMO_FINGERS) {
+        let chainMat = wristLiveMat.clone();
         for (let p = 1; p <= 4; p++) {
           const name = `${wristName}${finger}${p}`;
           const bone = rig.bones[name];
@@ -1009,6 +1044,23 @@ test('resolveMixamoHandRig emits mixamorig1_ axes (+Y distal, +Z palmar), BoneAt
           assert.equal(
             bone.parent,
             p === 1 ? `mixamorig1_${wristName}` : `mixamorig1_${wristName}${finger}${p - 1}`
+          );
+          chainMat = chainMat.multiply(
+            new THREE.Matrix4().compose(
+              new THREE.Vector3(...bone.local_position),
+              new THREE.Quaternion(...bone.local_quaternion),
+              new THREE.Vector3(1, 1, 1)
+            )
+          );
+          const replayedPos = new THREE.Vector3().setFromMatrixPosition(chainMat);
+          const replayedQuat = new THREE.Quaternion().setFromRotationMatrix(chainMat).normalize();
+          assert.ok(
+            replayedPos.distanceTo(new THREE.Vector3(...bone.world_position)) < 0.001,
+            `${entry.label}.${name} connected local_position replay mismatch`
+          );
+          assert.ok(
+            Math.abs(replayedQuat.dot(new THREE.Quaternion(...bone.world_quaternion).normalize())) > 0.999,
+            `${entry.label}.${name} connected local_quaternion replay mismatch`
           );
           if (p >= 2) {
             assert.ok(
