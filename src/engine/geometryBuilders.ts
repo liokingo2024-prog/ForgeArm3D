@@ -279,11 +279,28 @@ function buildRailClampBase(
   const clampGeo = extrudeCenteredZ(shape, length, 0.0009, 0.0009);
   g.add(new THREE.Mesh(clampGeo, mat));
 
-  const boltGeo = new THREE.CylinderGeometry(0.0036, 0.0036, 0.03, 14);
-  boltGeo.rotateZ(Math.PI * 0.5);
-  const bolt = new THREE.Mesh(boltGeo, boltMat);
-  bolt.position.set(0, 0.003, 0);
-  g.add(bolt);
+  // Left-side clamping gib bar with chamfered edges
+  const gibShape = roundedRectShape(0.0032, 0.0085, 0.0009);
+  const gib = new THREE.Mesh(extrudeCenteredZ(gibShape, Math.max(0.018, length * 0.78), 0.0006, 0.0006), mat);
+  gib.position.set(-0.0135, 0.0032, 0);
+  g.add(gib);
+
+  // Twin or single cross-bolts with hex/Torx nut heads
+  const boltOffsets = length >= 0.056 ? [-length * 0.28, length * 0.28] : [0];
+  const shaftGeo = new THREE.CylinderGeometry(0.0026, 0.0026, 0.03, 12);
+  shaftGeo.rotateZ(Math.PI * 0.5);
+  const nutGeo = new THREE.CylinderGeometry(0.0042, 0.0042, 0.0042, 6);
+  nutGeo.rotateZ(Math.PI * 0.5);
+
+  for (const bz of boltOffsets) {
+    const shaft = new THREE.Mesh(shaftGeo, boltMat);
+    shaft.position.set(0, 0.003, bz);
+    g.add(shaft);
+
+    const nutR = new THREE.Mesh(nutGeo, boltMat);
+    nutR.position.set(0.0148, 0.003, bz);
+    g.add(nutR);
+  }
   return g;
 }
 
@@ -530,46 +547,81 @@ function buildReceiverSlot(
       dovetail.position.set(-w * 0.525, m.receiverCenterY, midZ + 0.01);
       g.add(dovetail);
 
-      // Authentic AK side-mount optic bridge bracket whenever an optic is equipped (zero floating!)
+      // Authentic sculpted low-profile AK CNC side-mount optic bridge (tucked tight to receiver, zero rail overhang behind compact sights)
       if (m.needsAkSideBridge) {
-        const bridgeSpan = Math.min(len * 0.78, 0.175);
-        const bridgeZ = m.opticMountPos.z;
+        const isCompactOptic =
+          parts.optic === 'iron_sights' || parts.optic === 'micro_reflex';
+        const isMidOptic =
+          parts.optic === 'red_dot' || parts.optic === 'acog' || parts.optic === 'thermal_holo';
+        const bridgeSpan = isCompactOptic
+          ? Math.min(len * 0.42, 0.068)
+          : isMidOptic
+            ? Math.min(len * 0.56, 0.098)
+            : Math.min(len * 0.68, 0.138);
+        const bridgeZ = m.opticMountPos.z - (isCompactOptic ? 0.008 : isMidOptic ? 0.004 : 0);
         const armH = m.receiverRailTopY - m.receiverCenterY;
+        const archZ = Math.min(midZ + 0.006, bridgeZ + 0.012);
 
-        // Side clamp clamping onto dovetail rail
+        // Slim CNC dovetail side clamp hugged tight to receiver side plate
         const sideClamp = new THREE.Mesh(
-          extrudeCenteredZ(roundedRectShape(0.011, 0.02, 0.002), 0.072, 0.001, 0.001),
+          extrudeCenteredZ(roundedRectShape(0.0072, 0.0155, 0.0018), 0.064, 0.0009, 0.0009),
           mats.darkSteel
         );
-        sideClamp.position.set(-w * 0.56, m.receiverCenterY, midZ + 0.01);
+        sideClamp.position.set(-w * 0.525, m.receiverCenterY, midZ + 0.01);
         g.add(sideClamp);
 
-        // Quick-release throw lever on left clamp
-        const lever = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.007, 0.034), mats.chromeSteel);
-        lever.position.set(-w * 0.65, m.receiverCenterY - 0.002, midZ + 0.02);
-        g.add(lever);
+        // Contoured QD cam throw lever + pivot pin tucked along lower clamp body
+        const leverArm = new THREE.Mesh(
+          extrudeCenteredZ(roundedRectShape(0.0036, 0.0054, 0.0014), 0.028, 0.0006, 0.0006),
+          mats.chromeSteel
+        );
+        leverArm.position.set(-w * 0.585, m.receiverCenterY - 0.002, midZ + 0.018);
+        g.add(leverArm);
 
-        // Vertical side arm rising up the left flank
-        const sideArm = new THREE.Mesh(
-          extrudeCenteredZ(roundedRectShape(0.008, armH + 0.006, 0.002), 0.048, 0.001, 0.001),
+        const camPin = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.0034, 0.0034, 0.0055, 12),
+          mats.chromeSteel
+        );
+        camPin.rotation.z = Math.PI * 0.5;
+        camPin.position.set(-w * 0.578, m.receiverCenterY - 0.002, midZ + 0.006);
+        g.add(camPin);
+
+        // Swept low-profile C-bracket hugging the dust cover with no bulky shoulder protrusion
+        const leftX = -w * 0.522;
+        const botY = m.receiverCenterY + 0.002;
+        const topY = m.receiverRailTopY - 0.0035;
+        const archShape = new THREE.Shape();
+        archShape.moveTo(leftX - 0.0028, botY);
+        archShape.lineTo(leftX + 0.0032, botY);
+        archShape.lineTo(leftX + 0.0032, topY - 0.0075);
+        archShape.lineTo(-0.0082, topY - 0.004);
+        archShape.lineTo(0.0085, topY - 0.004);
+        archShape.lineTo(0.0085, topY + 0.0008);
+        archShape.lineTo(-0.011, topY + 0.0008);
+        archShape.lineTo(leftX - 0.0028, topY - 0.0045);
+        archShape.closePath();
+
+        const archBracket = new THREE.Mesh(
+          extrudeCenteredZ(archShape, 0.044, 0.0009, 0.0009),
           mats.darkSteel
         );
-        sideArm.position.set(-w * 0.55, m.receiverCenterY + armH * 0.5, (midZ + bridgeZ) * 0.5);
-        g.add(sideArm);
+        archBracket.position.set(0, 0, archZ);
+        g.add(archBracket);
 
-        // Horizontal cantilever elbow bridging across to center X=0 under the top rail
-        const elbowW = w * 0.58 + 0.012;
-        const elbow = new THREE.Mesh(
-          new THREE.BoxGeometry(elbowW, 0.007, 0.048),
+        // Machined under-rail spine rib anchoring the rail to the cantilever arch
+        const spine = new THREE.Mesh(
+          extrudeCenteredZ(roundedRectShape(0.012, 0.0042, 0.001), bridgeSpan * 0.88, 0.0006, 0.0006),
           mats.darkSteel
         );
-        elbow.position.set(-elbowW * 0.5 + 0.008, m.receiverRailTopY - 0.006, (midZ + bridgeZ) * 0.5);
-        g.add(elbow);
+        spine.position.set(0, m.receiverRailTopY - 0.0048, bridgeZ);
+        g.add(spine);
 
-        // Top Picatinny rail seated directly at receiverRailTopY
-        const bridgeRail = buildPicatinnyRailSeated(bridgeSpan, 0.021, 0.0055, mats.darkSteel);
+        // Low-profile top Picatinny rail seated directly at receiverRailTopY
+        const bridgeRail = buildPicatinnyRailSeated(bridgeSpan, 0.02, 0.0044, mats.darkSteel);
         bridgeRail.position.set(0, m.receiverRailTopY, bridgeZ);
         g.add(bridgeRail);
+
+        void armH;
       }
     } else {
       // AK-12 modern continuous top rail seated flush on dust cover
@@ -1152,43 +1204,6 @@ function buildBarrelSlot(
     );
     rod.position.set(0, m.barrelAxisY - r * 1.55, m.barrelStartZ);
     g.add(rod);
-
-    // Tapered sculpted AK front sight tower + windage drum + protective hood
-    const fsShape = new THREE.Shape();
-    fsShape.moveTo(-0.014, -r * 1.15);
-    fsShape.lineTo(0.014, -r * 1.15);
-    fsShape.lineTo(0.011, 0.012);
-    fsShape.lineTo(0.006, 0.034);
-    fsShape.lineTo(-0.007, 0.034);
-    fsShape.lineTo(-0.011, 0.012);
-    fsShape.closePath();
-    const fsBase = new THREE.Mesh(
-      extrudeProfileX(fsShape, r * 1.95, 0.0014, 0.0014),
-      mats.darkSteel
-    );
-    fsBase.position.set(0, m.barrelAxisY, m.barrelEndZ + 0.028);
-    g.add(fsBase);
-
-    // Transverse cylindrical windage drum housing at top of front sight tower
-    const windDrum = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0046, 0.0046, r * 2.5, 16),
-      mats.darkSteel
-    );
-    windDrum.rotation.z = Math.PI * 0.5;
-    windDrum.position.set(0, m.barrelAxisY + 0.033, m.barrelEndZ + 0.028);
-    g.add(windDrum);
-
-    const hood = new THREE.Mesh(
-      new THREE.TorusGeometry(0.0102, 0.0023, 12, 24, Math.PI * 1.6),
-      mats.darkSteel
-    );
-    hood.position.set(0, m.barrelAxisY + 0.042, m.barrelEndZ + 0.028);
-    hood.rotation.z = -Math.PI * 0.3;
-    g.add(hood);
-
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0016, 0.013, 12), mats.chromeSteel);
-    post.position.set(0, m.barrelAxisY + 0.04, m.barrelEndZ + 0.028);
-    g.add(post);
   } else if (parts.barrel === 'heavy_sniper') {
     const lathe = buildLatheAlongZ(
       [
@@ -3370,244 +3385,609 @@ function buildOpticSlot(
   scaled.scale.setScalar(s);
   g.add(scaled);
 
-  // Helper: adds a solid machined riser block from clamp top (y=0.007) up by `rise / s`
+  // Helper: skeletonized or chamfered machined riser block from clamp top (y=0.007) up by `rise / s`
   const localRise = rise / s;
   const addRiserPedestal = (lenZ: number, widthX = 0.022, zOffset = 0) => {
     if (localRise <= 0.0005) return;
-    const pedestal = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(widthX, localRise + 0.004, 0.002), lenZ, 0.0009, 0.0009),
-      mats.darkSteel
+    if (localRise >= 0.009 && lenZ >= 0.036) {
+      const rShape = roundedRectShape(lenZ, localRise + 0.004, 0.002);
+      const holeHalfZ = Math.min(lenZ * 0.28, lenZ * 0.5 - 0.008);
+      const holeHalfY = localRise * 0.26;
+      if (holeHalfZ > 0.003 && holeHalfY > 0.0018) {
+        rShape.holes.push(roundedSlotHoleCW(-holeHalfZ, holeHalfZ, -holeHalfY, holeHalfY, 0, 0.0014));
+      }
+      const pedestal = new THREE.Mesh(extrudeProfileX(rShape, widthX, 0.0009, 0.0009), mats.darkSteel);
+      pedestal.position.set(0, 0.006 + localRise * 0.5, zOffset);
+      scaled.add(pedestal);
+    } else {
+      const pedestal = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(widthX, localRise + 0.004, 0.002), lenZ, 0.0009, 0.0009),
+        mats.darkSteel
+      );
+      pedestal.position.set(0, 0.006 + localRise * 0.5, zOffset);
+      scaled.add(pedestal);
+    }
+  };
+
+  // Helper: knurled precision turret dial along local +Y axis
+  const buildKnurledTurret = (
+    radius: number,
+    height: number,
+    bodyMat: THREE.Material,
+    ringMat: THREE.Material,
+    knurlCount = 12
+  ): THREE.Group => {
+    const tg = new THREE.Group();
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 1.08, radius * 1.14, height * 0.24, 24),
+      ringMat
     );
-    pedestal.position.set(0, 0.006 + localRise * 0.5, zOffset);
-    scaled.add(pedestal);
+    collar.position.y = height * 0.12;
+    tg.add(collar);
+
+    const drum = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.94, radius, height * 0.68, 24),
+      bodyMat
+    );
+    drum.position.y = height * 0.52;
+    tg.add(drum);
+
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.78, radius * 0.94, height * 0.16, 24),
+      ringMat
+    );
+    cap.position.y = height * 0.92;
+    tg.add(cap);
+
+    const ribGeo = new THREE.BoxGeometry(radius * 0.16, height * 0.56, radius * 0.24);
+    for (let i = 0; i < knurlCount; i++) {
+      const a = (i / knurlCount) * Math.PI * 2;
+      const rib = new THREE.Mesh(ribGeo, bodyMat);
+      rib.position.set(Math.sin(a) * radius * 0.96, height * 0.52, Math.cos(a) * radius * 0.96);
+      rib.rotation.y = a;
+      tg.add(rib);
+    }
+    return tg;
+  };
+
+  // Helper: etched crosshair reticle seated in front of eyeBack / behind eyeLens (pure solids/sheets)
+  const buildCrosshairReticle = (
+    radius: number,
+    zPos: number,
+    centerY: number,
+    stadiaMat: THREE.Material,
+    glowMat: THREE.Material,
+    style: 'crosshair_dot' | 'bdc_chevron' | 'thermal_bracket'
+  ) => {
+    const gap = radius * 0.2;
+    const armLen = radius * 0.68;
+    const thick = Math.max(0.00018, radius * 0.018);
+
+    // 4 cardinal stadia bars
+    const hGeo = new THREE.BoxGeometry(armLen, thick, 0.00025);
+    const vGeo = new THREE.BoxGeometry(thick, armLen, 0.00025);
+    for (const dir of [-1, 1]) {
+      const hBar = new THREE.Mesh(hGeo, stadiaMat);
+      hBar.position.set(dir * (gap + armLen * 0.5), centerY, zPos);
+      scaled.add(hBar);
+
+      if (style !== 'bdc_chevron' || dir < 0) {
+        const vBar = new THREE.Mesh(vGeo, stadiaMat);
+        vBar.position.set(0, centerY + dir * (gap + armLen * 0.5), zPos);
+        scaled.add(vBar);
+      }
+    }
+
+    if (style === 'bdc_chevron') {
+      // Illuminated ACOG chevron tip + horizontal BDC hash ticks
+      for (const side of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.26, thick * 1.4, 0.0003), glowMat);
+        leg.position.set(side * radius * 0.09, centerY - radius * 0.04, zPos);
+        leg.rotation.z = side * 0.65;
+        scaled.add(leg);
+      }
+      for (let t = 1; t <= 3; t++) {
+        const tick = new THREE.Mesh(
+          new THREE.BoxGeometry(radius * (0.28 - t * 0.045), thick * 1.1, 0.00025),
+          stadiaMat
+        );
+        tick.position.set(0, centerY - radius * (0.16 * t + 0.1), zPos);
+        scaled.add(tick);
+      }
+    } else if (style === 'thermal_bracket') {
+      // Glowing cyan bracket ticks framing center aiming box
+      for (const dir of [-1, 1]) {
+        const segH = new THREE.Mesh(
+          new THREE.BoxGeometry(radius * 0.18, thick * 1.4, 0.0003),
+          glowMat
+        );
+        segH.position.set(dir * radius * 0.36, centerY, zPos);
+        scaled.add(segH);
+        const segV = new THREE.Mesh(
+          new THREE.BoxGeometry(thick * 1.4, radius * 0.18, 0.0003),
+          glowMat
+        );
+        segV.position.set(0, centerY + dir * radius * 0.36, zPos);
+        scaled.add(segV);
+      }
+      const centerPip = new THREE.Mesh(new THREE.SphereGeometry(thick * 2.2, 10, 10), glowMat);
+      centerPip.position.set(0, centerY, zPos);
+      scaled.add(centerPip);
+    } else {
+      // Crisp illuminated center red dot + subtle mil hash ticks along horizontal stadia
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(thick * 2.1, 10, 10), glowMat);
+      dot.position.set(0, centerY, zPos);
+      scaled.add(dot);
+      for (const dir of [-1, 1]) {
+        for (const frac of [0.38, 0.62]) {
+          const tick = new THREE.Mesh(
+            new THREE.BoxGeometry(thick * 0.9, radius * 0.09, 0.00025),
+            stadiaMat
+          );
+          tick.position.set(dir * radius * frac, centerY, zPos);
+          scaled.add(tick);
+        }
+      }
+    }
   };
 
   if (variant === 'iron_sights') {
-    scaled.add(buildRailClampBase(0.034, mats.darkSteel, mats.chromeSteel));
+    // Precision Machined Tactical Flip-Up / Ghost-Ring Diopter Sight (crisp ADS sight picture!)
+    scaled.add(buildRailClampBase(0.036, mats.darkSteel, mats.chromeSteel));
     addRiserPedestal(0.03, 0.021);
     const baseY = 0.007 + localRise;
 
-    // Solid deck bridging clamp & wings + central aperture stem (zero floating torus!)
-    const deck = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.024 * lensW, 0.006, 0.0015), 0.024, 0.0008, 0.0008),
-      mat
-    );
-    deck.position.set(0, baseY + 0.002, 0);
+    // Anti-glare sloped rear base deck bridging clamp & windage saddle + CNC serration ribs
+    const deckShape = new THREE.Shape();
+    deckShape.moveTo(-0.015, 0);
+    deckShape.lineTo(0.013, 0);
+    deckShape.lineTo(0.011, 0.0068);
+    deckShape.lineTo(-0.009, 0.0068);
+    deckShape.closePath();
+    const deck = new THREE.Mesh(extrudeProfileX(deckShape, 0.025 * lensW, 0.0008, 0.0008), mats.darkSteel);
+    deck.position.set(0, baseY - 0.0005, 0);
     scaled.add(deck);
 
-    for (const side of [-1, 1]) {
-      const wing = new THREE.Mesh(
-        extrudeCenteredZ(roundedRectShape(0.0042, 0.02, 0.001), 0.018, 0.0008, 0.0008),
-        mat
+    for (const rz of [0.0075, 0.0102]) {
+      const rib = new THREE.Mesh(
+        new THREE.BoxGeometry(0.017 * lensW, 0.0009, 0.0011),
+        mats.rubber
       );
-      wing.position.set(side * 0.01 * lensW, baseY + 0.012, 0);
-      scaled.add(wing);
+      rib.position.set(0, baseY + 0.0064, rz);
+      scaled.add(rib);
     }
 
-    // Center stem holding the rear peep aperture ring directly onto the deck
-    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.009, 0.006), mats.darkSteel);
-    stem.position.set(0, baseY + 0.008, 0);
-    scaled.add(stem);
+    // Dual-aperture hinge pin & spring block inside saddle
+    const hingePin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0018, 0.0018, 0.027 * lensW, 12),
+      mats.chromeSteel
+    );
+    hingePin.rotation.z = Math.PI * 0.5;
+    hingePin.position.set(0, baseY + 0.006, 0.003);
+    scaled.add(hingePin);
 
-    const aperture = new THREE.Mesh(new THREE.TorusGeometry(0.0052 * lensW, 0.0018, 10, 18), mat);
-    aperture.position.set(0, baseY + 0.014, 0);
-    scaled.add(aperture);
+    // Swept tactical curved protective ears (clear breathing room around diopter + tritium pips!)
+    for (const side of [-1, 1]) {
+      const earShape = new THREE.Shape();
+      const sx = side * 0.0112 * lensW;
+      earShape.moveTo(sx - side * 0.0022, baseY + 0.002);
+      earShape.lineTo(sx + side * 0.0022, baseY + 0.002);
+      earShape.lineTo(sx + side * 0.0048, baseY + 0.0135);
+      earShape.lineTo(sx + side * 0.0036, baseY + 0.0218);
+      earShape.lineTo(sx + side * 0.0008, baseY + 0.022);
+      earShape.lineTo(sx - side * 0.0004, baseY + 0.0135);
+      if (side < 0) {
+        const pts = earShape.getPoints().reverse();
+        const rev = new THREE.Shape(pts);
+        const ear = new THREE.Mesh(extrudeCenteredZ(rev, 0.015, 0.0007, 0.0007), mat);
+        scaled.add(ear);
+      } else {
+        const ear = new THREE.Mesh(extrudeCenteredZ(earShape, 0.015, 0.0007, 0.0007), mat);
+        scaled.add(ear);
+      }
+    }
+
+    // Precision machined windage carriage stem (stops cleanly at outer bottom wall of diopter ring so hole stays 100% round)
+    const carriage = new THREE.Mesh(
+      extrudeCenteredZ(roundedRectShape(0.0072, 0.0046, 0.0012), 0.0075, 0.0005, 0.0005),
+      mats.darkSteel
+    );
+    carriage.position.set(0, baseY + 0.0052, 0);
+    scaled.add(carriage);
+
+    const windageDrum = buildKnurledTurret(0.0042, 0.0052, mats.darkSteel, mats.chromeSteel, 8);
+    windageDrum.rotation.z = -Math.PI * 0.5;
+    windageDrum.position.set(0.0132 * lensW, baseY + 0.0055, 0);
+    scaled.add(windageDrum);
+
+    // Crisp CNC-machined chamfered ghost-ring diopter drum (LatheGeometry closed solid ring, 36 segments!)
+    const rIn = 0.0061 * lensW;
+    const rMid = 0.0073 * lensW;
+    const rOut = 0.0083 * lensW;
+    const ringProfile: Array<[number, number]> = [
+      [rIn, -0.0022],
+      [rMid, -0.0022],
+      [rOut, -0.0012],
+      [rOut, 0.0014],
+      [rMid, 0.0024],
+      [rIn, 0.0024],
+      [rIn, -0.0022],
+    ];
+    const apertureRing = new THREE.Mesh(buildLatheAlongZ(ringProfile, 36), mat);
+    apertureRing.position.set(0, baseY + 0.014, 0);
+    scaled.add(apertureRing);
+
+    // Subtle recessed inner dark-steel anti-glare aperture liner
+    const innerLinerProfile: Array<[number, number]> = [
+      [rIn - 0.00035, -0.0018],
+      [rIn + 0.00025, -0.0018],
+      [rIn + 0.00025, 0.002],
+      [rIn - 0.00035, 0.002],
+      [rIn - 0.00035, -0.0018],
+    ];
+    const innerLiner = new THREE.Mesh(buildLatheAlongZ(innerLinerProfile, 36), mats.rubber);
+    innerLiner.position.set(0, baseY + 0.014, 0);
+    scaled.add(innerLiner);
+
+    // Dual glowing night-sight tritium pips flanked in chrome sleeves on the aperture shoulders
+    for (const side of [-1, 1]) {
+      const pipSleeve = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0013, 0.0013, 0.0028, 12),
+        mats.chromeSteel
+      );
+      pipSleeve.rotation.x = Math.PI * 0.5;
+      pipSleeve.position.set(side * (rOut - 0.0004), baseY + 0.014, 0.0012);
+      scaled.add(pipSleeve);
+
+      const tritiumPip = new THREE.Mesh(new THREE.SphereGeometry(0.0008, 10, 10), mats.emissiveAmber);
+      tritiumPip.position.set(side * (rOut - 0.0004), baseY + 0.014, 0.0024);
+      scaled.add(tritiumPip);
+    }
   } else if (variant === 'red_dot') {
-    // Sculpted EOTech EXPS-style holographic sight: open-window trapezoidal roll-cage hood + transverse front battery housing
+    // EOTech EXPS3 Holographic Sight: Sleek CNC open-window roll-cage hood + crisp 65-MOA reticle
     scaled.add(buildRailClampBase(0.072, mats.darkSteel, mats.chromeSteel));
     addRiserPedestal(0.064, 0.024);
     const baseY = 0.007 + localRise;
 
-    // Lower armored emitter & electronics deck seated flush onto QD rail clamp
+    // Low-profile armored emitter & electronics deck seated flush onto QD rail clamp (kept strictly below glass window!)
     const deck = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.032 * lensW, 0.0105, 0.0026), 0.072, 0.0012, 0.0012),
+      extrudeCenteredZ(roundedRectShape(0.031 * lensW, 0.0068, 0.0018), 0.072, 0.0008, 0.0008),
       mats.darkSteel
     );
-    deck.position.set(0, baseY + 0.0042, 0);
+    deck.position.set(0, baseY + 0.0032, 0);
     scaled.add(deck);
 
-    // Front transverse CR123 battery compartment housing + knurled right-side cap
-    const batHousing = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.035 * lensW, 0.017, 0.0035), 0.024, 0.0014, 0.0014),
-      mats.darkSteel
-    );
-    batHousing.position.set(0, baseY + 0.013, -0.024);
-    scaled.add(batHousing);
-
-    const batCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0068, 0.0068, 0.007, 16),
+    // Left-side QD throw lever & lock tab
+    const qdLever = new THREE.Mesh(
+      extrudeCenteredZ(roundedRectShape(0.0036, 0.006, 0.0012), 0.026, 0.0006, 0.0006),
       mats.chromeSteel
     );
-    batCap.rotation.z = Math.PI * 0.5;
-    batCap.position.set(0.0185 * lensW, baseY + 0.013, -0.024);
+    qdLever.position.set(-0.0165 * lensW, baseY + 0.0018, 0.014);
+    scaled.add(qdLever);
+
+    // Low-slung front transverse CR123 battery pod seated below the lower glass sill (zero sight occlusion!)
+    const batHousing = new THREE.Mesh(
+      extrudeCenteredZ(roundedRectShape(0.034 * lensW, 0.0086, 0.0024), 0.024, 0.0008, 0.0008),
+      mats.darkSteel
+    );
+    batHousing.position.set(0, baseY + 0.0054, -0.024);
+    scaled.add(batHousing);
+
+    const batCap = buildKnurledTurret(0.005, 0.0062, mats.darkSteel, mats.chromeSteel, 10);
+    batCap.rotation.z = -Math.PI * 0.5;
+    batCap.position.set(0.0168 * lensW, baseY + 0.0056, -0.024);
     scaled.add(batCap);
 
-    // Open-window armored roll-cage hood: beveled twin angled side walls + thick protective roof arch
+    // Sculpted single-piece CNC trapezoidal roll-cage arch (open bottom bridged cleanly into deck!)
     const hoodZ = 0.011;
     const hoodLen = 0.042;
-    const wallH = 0.025;
-    const halfW = 0.0168 * lensW;
-    for (const side of [-1, 1]) {
-      const sideWall = new THREE.Mesh(
-        extrudeCenteredZ(roundedRectShape(0.0048, wallH, 0.0014), hoodLen, 0.001, 0.001),
-        mat
-      );
-      sideWall.position.set(side * halfW, baseY + 0.0195, hoodZ);
-      sideWall.rotation.z = side * 0.09;
-      scaled.add(sideWall);
+    const halfOut = 0.0176 * lensW;
+    const halfIn = 0.0134 * lensW;
+    const archBot = baseY + 0.0068;
+    const archTopOut = baseY + 0.0348;
+    const archTopIn = baseY + 0.0305;
 
-      // Inner dark-steel glass retention frame
-      const innerRail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.0026, wallH * 0.84, hoodLen * 0.78),
-        mats.darkSteel
-      );
-      innerRail.position.set(side * (halfW - 0.0032), baseY + 0.0195, hoodZ);
-      scaled.add(innerRail);
-    }
+    const archShape = new THREE.Shape();
+    archShape.moveTo(-halfOut, archBot);
+    archShape.lineTo(-halfIn, archBot);
+    archShape.lineTo(-halfIn * 0.92, archTopIn - 0.003);
+    archShape.lineTo(-halfIn * 0.68, archTopIn);
+    archShape.lineTo(halfIn * 0.68, archTopIn);
+    archShape.lineTo(halfIn * 0.92, archTopIn - 0.003);
+    archShape.lineTo(halfIn, archBot);
+    archShape.lineTo(halfOut, archBot);
+    archShape.lineTo(halfOut * 0.86, archTopOut - 0.004);
+    archShape.lineTo(halfOut * 0.65, archTopOut);
+    archShape.lineTo(-halfOut * 0.65, archTopOut);
+    archShape.lineTo(-halfOut * 0.86, archTopOut - 0.004);
+    archShape.closePath();
 
-    // Beveled protective top bridge crowning the holographic window
-    const hoodRoof = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.035 * lensW, 0.0056, 0.0018), hoodLen + 0.002, 0.0012, 0.0012),
+    const rollCage = new THREE.Mesh(
+      extrudeCenteredZ(archShape, hoodLen, 0.0011, 0.0011),
       mat
     );
-    hoodRoof.position.set(0, baseY + 0.032, hoodZ);
-    scaled.add(hoodRoof);
+    rollCage.position.set(0, 0, hoodZ);
+    scaled.add(rollCage);
 
-    // Subtle side windage & elevation adjustment dial screws on right hood flank
-    for (const dz of [-0.006, 0.006]) {
-      const dial = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0032, 0.0032, 0.004, 12),
+    // Thin dark-steel inner glass retention frame recessed inside roll-cage (sill flush at baseY + 0.0102)
+    const bezelOut = halfIn + 0.0005;
+    const bezelIn = halfIn - 0.0016;
+    const bezelTopOut = archTopIn + 0.0005;
+    const bezelTopIn = archTopIn - 0.0016;
+    const bezelBot = baseY + 0.0098;
+    const bezelShape = new THREE.Shape();
+    bezelShape.moveTo(-bezelOut, bezelBot);
+    bezelShape.lineTo(-bezelIn, bezelBot);
+    bezelShape.lineTo(-bezelIn * 0.9, bezelTopIn);
+    bezelShape.lineTo(bezelIn * 0.9, bezelTopIn);
+    bezelShape.lineTo(bezelIn, bezelBot);
+    bezelShape.lineTo(bezelOut, bezelBot);
+    bezelShape.lineTo(bezelOut * 0.9, bezelTopOut);
+    bezelShape.lineTo(-bezelOut * 0.9, bezelTopOut);
+    bezelShape.closePath();
+
+    const innerBezel = new THREE.Mesh(
+      extrudeCenteredZ(bezelShape, hoodLen * 0.72, 0.0005, 0.0005),
+      mats.darkSteel
+    );
+    innerBezel.position.set(0, 0, hoodZ);
+    scaled.add(innerBezel);
+
+    // Precision side windage & elevation adjustment dials with chrome collars
+    for (const dz of [-0.007, 0.007]) {
+      const dialCollar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0036, 0.0036, 0.003, 14),
+        mats.darkSteel
+      );
+      dialCollar.rotation.z = Math.PI * 0.5;
+      dialCollar.position.set(halfOut - 0.0008, baseY + 0.0155, hoodZ + dz);
+      scaled.add(dialCollar);
+
+      const dialScrew = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0024, 0.0024, 0.0036, 14),
         mats.chromeSteel
       );
-      dial.rotation.z = Math.PI * 0.5;
-      dial.position.set(halfW + 0.002, baseY + 0.014, hoodZ + dz);
-      scaled.add(dial);
+      dialScrew.rotation.z = Math.PI * 0.5;
+      dialScrew.position.set(halfOut - 0.0004, baseY + 0.0155, hoodZ + dz);
+      scaled.add(dialScrew);
     }
 
-    // Rear tactile rubberized brightness/NV control buttons
+    // Low-profile rear tactile brightness/NV control pad (never obscures lower glass window!)
     const btnPad = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.022 * lensW, 0.007, 0.0016), 0.006, 0.0006, 0.0006),
+      extrudeCenteredZ(roundedRectShape(0.019 * lensW, 0.0042, 0.0011), 0.0055, 0.0004, 0.0004),
       mats.rubber
     );
-    btnPad.position.set(0, baseY + 0.0065, 0.036);
+    btnPad.position.set(0, baseY + 0.0044, 0.036);
     scaled.add(btnPad);
 
-    // Front & rear recessed anti-reflective holographic lenses + crisp glowing red center reticle
-    for (const lz of [hoodZ - 0.011, hoodZ + 0.011]) {
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.024 * lensW, 0.019), mats.opticLens);
+    for (const bx of [-0.0056, 0, 0.0056]) {
+      const btn = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.0036, 0.0026, 0.0007), 0.0022, 0.0004, 0.0004),
+        bx === 0 ? mats.chromeSteel : mats.darkSteel
+      );
+      btn.position.set(bx * lensW, baseY + 0.0046, 0.0384);
+      scaled.add(btn);
+    }
+
+    // Front & rear recessed anti-reflective holographic lenses spanning full clear window
+    for (const lz of [hoodZ - 0.01, hoodZ + 0.01]) {
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.0236 * lensW, 0.0192), mats.opticLens);
       glass.position.set(0, baseY + 0.02, lz);
       scaled.add(glass);
     }
 
-    const reticle = new THREE.Mesh(new THREE.SphereGeometry(0.0014, 10, 10), mats.emissiveRed);
-    reticle.position.set(0, baseY + 0.02, hoodZ);
-    scaled.add(reticle);
+    // Crisp 65-MOA segmented holographic ring + 1-MOA center dot projected on eye-side coated surface
+    const retY = baseY + 0.02;
+    const retZ = hoodZ + 0.0104;
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.00038, 10, 10), mats.emissiveRed);
+    dot.position.set(0, retY, retZ);
+    scaled.add(dot);
+
+    const ringR = 0.0056 * lensW;
+    for (let k = 0; k < 4; k++) {
+      const arcStart = k * Math.PI * 0.5 + 0.24;
+      const arcMesh = new THREE.Mesh(
+        new THREE.TorusGeometry(ringR, 0.00018, 6, 14, Math.PI * 0.5 - 0.48),
+        mats.emissiveRed
+      );
+      arcMesh.position.set(0, retY, retZ);
+      arcMesh.rotation.z = arcStart;
+      scaled.add(arcMesh);
+
+      const tick = new THREE.Mesh(
+        new THREE.BoxGeometry(0.00028, 0.0012, 0.00026),
+        mats.emissiveRed
+      );
+      const a = k * Math.PI * 0.5;
+      tick.position.set(Math.cos(a) * ringR, retY + Math.sin(a) * ringR, retZ);
+      tick.rotation.z = a + Math.PI * 0.5;
+      scaled.add(tick);
+    }
   } else if (variant === 'micro_reflex') {
+    // Forged RMR-style Open Reflex Sight: Sculpted owl-ear protective hood + emitter pocket + crisp dot
     scaled.add(buildRailClampBase(0.04, mats.darkSteel, mats.chromeSteel));
     addRiserPedestal(0.034, 0.021);
     const baseY = 0.007 + localRise;
 
     const riser = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.024 * lensW, 0.013, 0.002), 0.036, 0.001, 0.001),
+      extrudeCenteredZ(roundedRectShape(0.025 * lensW, 0.0095, 0.0018), 0.038, 0.0008, 0.0008),
       mats.darkSteel
     );
-    riser.position.set(0, baseY + 0.006, 0);
+    riser.position.set(0, baseY + 0.0046, 0);
     scaled.add(riser);
 
-    // Compact LED emitter shroud behind window
+    // Sculpted owl-ear RMR arch housing (replaces plain round torus!)
+    const hBot = baseY + 0.0088;
+    const hTopOut = baseY + 0.033;
+    const hTopIn = baseY + 0.0298;
+    const wOut = 0.0146 * lensW;
+    const wIn = 0.0114 * lensW;
+
+    const rmrArch = new THREE.Shape();
+    rmrArch.moveTo(-wOut, hBot);
+    rmrArch.lineTo(-wIn, hBot);
+    rmrArch.lineTo(-wIn * 0.94, hTopIn - 0.004);
+    rmrArch.lineTo(-wIn * 0.52, hTopIn);
+    rmrArch.lineTo(wIn * 0.52, hTopIn);
+    rmrArch.lineTo(wIn * 0.94, hTopIn - 0.004);
+    rmrArch.lineTo(wIn, hBot);
+    rmrArch.lineTo(wOut, hBot);
+    rmrArch.lineTo(wOut * 0.94, hTopOut);
+    rmrArch.lineTo(wOut * 0.42, hTopOut - 0.0012);
+    rmrArch.lineTo(-wOut * 0.42, hTopOut - 0.0012);
+    rmrArch.lineTo(-wOut * 0.94, hTopOut);
+    rmrArch.closePath();
+
+    const hood = new THREE.Mesh(extrudeCenteredZ(rmrArch, 0.0085, 0.0009, 0.0009), mat);
+    hood.position.set(0, 0, -0.006);
+    scaled.add(hood);
+
+    // Side tactical brightness buttons (+/- rubber pads) & windage screw
+    for (const side of [-1, 1]) {
+      const btn = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.0025, 0.0052, 0.0008), 0.011, 0.0004, 0.0004),
+        mats.rubber
+      );
+      btn.position.set(side * (0.0128 * lensW), baseY + 0.006, 0.004);
+      scaled.add(btn);
+    }
+
+    const windDial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0024, 0.0024, 0.0032, 12),
+      mats.chromeSteel
+    );
+    windDial.rotation.z = Math.PI * 0.5;
+    windDial.position.set(0.0128 * lensW, baseY + 0.0062, -0.009);
+    scaled.add(windDial);
+
+    // Rear low-profile mounting screws + glowing LED emitter diode tucked below window sightline
+    for (const sx of [-0.0068, 0.0068]) {
+      const torx = new THREE.Mesh(new THREE.CylinderGeometry(0.0019, 0.0019, 0.002, 6), mats.chromeSteel);
+      torx.position.set(sx * lensW, baseY + 0.0096, 0.0075);
+      scaled.add(torx);
+    }
+
     const emitter = new THREE.Mesh(
-      new THREE.BoxGeometry(0.005, 0.004, 0.006),
+      extrudeCenteredZ(roundedRectShape(0.005, 0.0032, 0.0008), 0.0072, 0.0004, 0.0004),
       mats.rubber
     );
-    emitter.position.set(0, baseY + 0.013, 0.011);
+    emitter.position.set(0, baseY + 0.0104, 0.0115);
     scaled.add(emitter);
 
-    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.0125 * lensW, 0.0026, 12, 24), mat);
-    frame.position.set(0, baseY + 0.022, 0);
-    scaled.add(frame);
+    const diode = new THREE.Mesh(new THREE.SphereGeometry(0.00055, 8, 8), mats.emissiveRed);
+    diode.position.set(0, baseY + 0.0109, 0.0076);
+    scaled.add(diode);
 
-    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.0108 * lensW, 20), mats.opticLens);
-    lens.position.set(0, baseY + 0.022, 0);
+    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.021 * lensW, 0.018), mats.opticLens);
+    lens.position.set(0, baseY + 0.0205, -0.006);
     scaled.add(lens);
 
-    // Glowing center red reflex dot visible from ADS & 3/4 angles
-    const redDot = new THREE.Mesh(new THREE.SphereGeometry(0.00145, 12, 12), mats.emissiveRed);
-    redDot.position.set(0, baseY + 0.022, 0.0012);
+    // Fine glowing center reflex dot aligned on ADS line (baseY + 0.022)
+    const redDot = new THREE.Mesh(new THREE.SphereGeometry(0.00058, 12, 12), mats.emissiveRed);
+    redDot.position.set(0, baseY + 0.022, -0.0045);
     scaled.add(redDot);
   } else if (variant === 'acog') {
+    // Trijicon ACOG 4x32 Prism Scope: Fiber-optic collector cage + backup irons + turrets + illuminated BDC reticle
     scaled.add(buildRailClampBase(0.078, mats.darkSteel, mats.chromeSteel));
     addRiserPedestal(0.068, 0.022);
     const baseY = 0.007 + localRise;
 
-    // Solid sculpted ACOG mounting pedestal bridging clamp straight up into the prism body
-    const pedestal = new THREE.Mesh(
-      extrudeCenteredZ(roundedRectShape(0.019, 0.02, 0.002), 0.062, 0.001, 0.001),
-      mats.darkSteel
-    );
+    const pedShape = roundedRectShape(0.062, 0.02, 0.002);
+    pedShape.holes.push(roundedSlotHoleCW(-0.014, 0.014, -0.0045, 0.0045, 0, 0.0014));
+    const pedestal = new THREE.Mesh(extrudeProfileX(pedShape, 0.018, 0.001, 0.001), mats.darkSteel);
     pedestal.position.set(0, baseY + 0.009, 0);
     scaled.add(pedestal);
 
     const tubeY = baseY + 0.026;
-    // Watertight closed manifold lathe with thick recessed ocular & objective rims (zero hollow backface flicker!)
     const tube = new THREE.Mesh(
       buildLatheAlongZ(
         [
-          [0, -0.047],
-          [0.012 * lensW, -0.047],
+          [0, -0.044],
+          [0.012 * lensW, -0.044],
           [0.012 * lensW, -0.056],
-          [0.0155 * lensW, -0.056],
-          [0.0155 * lensW, -0.036],
-          [0.0135 * lensW, -0.02],
-          [0.0145 * lensW, 0.026],
-          [0.0195 * lensW, 0.052],
-          [0.0195 * lensW, 0.066],
+          [0.0158 * lensW, -0.056],
+          [0.0158 * lensW, -0.036],
+          [0.0136 * lensW, -0.02],
+          [0.0148 * lensW, 0.026],
+          [0.0198 * lensW, 0.052],
+          [0.0198 * lensW, 0.066],
           [0.016 * lensW, 0.066],
           [0.016 * lensW, 0.055],
           [0, 0.055],
         ],
-        32
+        36
       ),
       mat
     );
     tube.position.set(0, tubeY, 0);
     scaled.add(tube);
 
-    // Rubberized ocular eye-side bezel ring for clean visual edge definition
+    // Fluted rubberized ocular diopter ring (36-seg smooth!)
     const eyeRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.0142 * lensW, 0.0018, 10, 28),
+      new THREE.TorusGeometry(0.0142 * lensW, 0.0018, 12, 36),
       mats.rubber
     );
     eyeRing.position.set(0, tubeY, 0.0555);
     scaled.add(eyeRing);
 
+    // Illuminated red tritium/fiber tube + 3 machined CNC retention bridge cages
     const fiber = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0026, 0.0026, 0.048, 12),
+      new THREE.CylinderGeometry(0.0025, 0.0025, 0.048, 14),
       mats.emissiveRed
     );
     fiber.rotation.x = Math.PI * 0.5;
-    fiber.position.set(0, tubeY + 0.016 * lensW, -0.008);
+    fiber.position.set(0, tubeY + 0.0162 * lensW, -0.008);
     scaled.add(fiber);
 
-    // Dark recessed optical chamber backings + coated lenses cleanly seated inside the bezels (zero Z-fighting)
-    const eyeBack = new THREE.Mesh(new THREE.CircleGeometry(0.0118 * lensW, 20), mats.rubber);
-    eyeBack.position.set(0, tubeY, 0.0485);
+    for (const fz of [-0.028, -0.008, 0.012]) {
+      const cage = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.009, 0.0065, 0.0015), 0.0055, 0.0005, 0.0005),
+        mats.darkSteel
+      );
+      cage.position.set(0, tubeY + 0.016 * lensW, fz);
+      scaled.add(cage);
+    }
+
+    // Top backup emergency iron sights (rear notch + front dot)
+    const buisRear = new THREE.Mesh(
+      extrudeCenteredZ(roundedRectShape(0.009, 0.005, 0.001), 0.004, 0.0005, 0.0005),
+      mats.darkSteel
+    );
+    buisRear.position.set(0, tubeY + 0.0168 * lensW, 0.042);
+    scaled.add(buisRear);
+
+    // Capped elevation & windage turrets with steel lanyard lugs
+    const elevCap = buildKnurledTurret(0.0052, 0.0068, mats.darkSteel, mats.chromeSteel, 8);
+    elevCap.position.set(0.008 * lensW, tubeY + 0.0125 * lensW, 0.024);
+    elevCap.rotation.z = -0.45;
+    scaled.add(elevCap);
+
+    const windCap = buildKnurledTurret(0.0052, 0.0068, mats.darkSteel, mats.chromeSteel, 8);
+    windCap.rotation.z = -Math.PI * 0.5;
+    windCap.position.set(0.0138 * lensW, tubeY, 0.024);
+    scaled.add(windCap);
+
+    const eyeBack = new THREE.Mesh(new THREE.CircleGeometry(0.0118 * lensW, 28), mats.rubber);
+    eyeBack.position.set(0, tubeY, 0.0475);
     scaled.add(eyeBack);
 
-    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0118 * lensW, 20), mats.opticLens);
-    eyeLens.position.set(0, tubeY, 0.051);
+    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0118 * lensW, 28), mats.opticLens);
+    eyeLens.position.set(0, tubeY, 0.0505);
     scaled.add(eyeLens);
 
-    const frontBack = new THREE.Mesh(new THREE.CircleGeometry(0.0158 * lensW, 22), mats.rubber);
+    buildCrosshairReticle(0.0108 * lensW, 0.0512, tubeY, mats.darkSteel, mats.emissiveRed, 'bdc_chevron');
+
+    const frontBack = new THREE.Mesh(new THREE.CircleGeometry(0.0158 * lensW, 28), mats.rubber);
     frontBack.position.set(0, tubeY, -0.0565);
     frontBack.rotation.y = Math.PI;
     scaled.add(frontBack);
 
-    const frontLens = new THREE.Mesh(new THREE.CircleGeometry(0.0158 * lensW, 22), mats.opticLens);
+    const frontLens = new THREE.Mesh(new THREE.CircleGeometry(0.0158 * lensW, 28), mats.opticLens);
     frontLens.position.set(0, tubeY, -0.0595);
     frontLens.rotation.y = Math.PI;
     scaled.add(frontLens);
   } else if (variant === 'lpvo_tactical') {
-    // 1-8x LPVO Tactical Scope: Forward cantilever 1-piece mount + straight 30mm tube + throw lever + watertight optics
+    // 1-8x LPVO Tactical Scope: Skeletonized forward cantilever mount + tri-turret saddle + fluted dials + FFP reticle
     const baseY = 0.007 + localRise;
     const tubeCenterY = baseY + 0.025;
 
@@ -3616,36 +3996,43 @@ function buildOpticSlot(
     scaled.add(clamp);
     addRiserPedestal(0.074, 0.021, 0.004);
 
-    // Swept forward cantilever mount bridge linking base rail to twin rings
+    // Swept forward cantilever mount bridge with lightening pocket
     const cantiShape = new THREE.Shape();
     cantiShape.moveTo(-0.036, 0);
     cantiShape.lineTo(0.036, 0);
     cantiShape.lineTo(0.056, 0.017);
     cantiShape.lineTo(-0.034, 0.017);
     cantiShape.closePath();
+    cantiShape.holes.push(roundedSlotHoleCW(-0.016, 0.018, 0.0045, 0.0125, 0.001, 0.0014));
     const cantiBridge = new THREE.Mesh(extrudeProfileX(cantiShape, 0.019, 0.001, 0.001), mats.darkSteel);
     cantiBridge.position.set(0, baseY - 0.001, 0.004);
     scaled.add(cantiBridge);
 
     for (const zPos of [-0.044, 0.026]) {
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.0155 * lensW, 0.0038, 12, 24),
+        new THREE.TorusGeometry(0.0155 * lensW, 0.0038, 14, 32),
         mats.darkSteel
       );
       ring.position.set(0, tubeCenterY, zPos);
       scaled.add(ring);
 
-      const capBolt = new THREE.Mesh(new THREE.BoxGeometry(0.037 * lensW, 0.0048, 0.0075), mats.chromeSteel);
+      const capBolt = new THREE.Mesh(new THREE.BoxGeometry(0.037 * lensW, 0.0048, 0.0075), mats.darkSteel);
       capBolt.position.set(0, tubeCenterY, zPos);
       scaled.add(capBolt);
+
+      // Quad top cap Torx screws per ring
+      for (const sx of [-0.0125, 0.0125]) {
+        const screwHead = new THREE.Mesh(new THREE.CylinderGeometry(0.0021, 0.0021, 0.0025, 6), mats.chromeSteel);
+        screwHead.position.set(sx * lensW, tubeCenterY + 0.0168 * lensW, zPos);
+        scaled.add(screwHead);
+      }
     }
 
-    // Watertight straight-tube 30mm LPVO optic body (clean low-drag profile!)
     const tube = new THREE.Mesh(
       buildLatheAlongZ(
         [
-          [0, -0.095],
-          [0.0145 * lensW, -0.095],
+          [0, -0.092],
+          [0.0145 * lensW, -0.092],
           [0.0145 * lensW, -0.105],
           [0.0178 * lensW, -0.105],
           [0.0178 * lensW, -0.064],
@@ -3657,61 +4044,85 @@ function buildOpticSlot(
           [0.0138 * lensW, 0.106],
           [0, 0.106],
         ],
-        32
+        36
       ),
       mat
     );
     tube.position.set(0, tubeCenterY, 0);
     scaled.add(tube);
 
-    // Knurled magnification ring + protruding throw-lever fin
+    // Knurled magnification ring (16 radial grip ribs) + skeletonized throw lever + chrome index pip
     const magRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0176 * lensW, 0.0176 * lensW, 0.012, 24),
+      new THREE.CylinderGeometry(0.0176 * lensW, 0.0176 * lensW, 0.012, 32),
       mats.darkSteel
     );
     magRing.rotation.x = Math.PI * 0.5;
     magRing.position.set(0, tubeCenterY, 0.062);
     scaled.add(magRing);
 
-    const throwLever = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0032, 0.018, 10), mats.chromeSteel);
-    throwLever.rotation.z = -0.6;
-    throwLever.position.set(0.016 * lensW, tubeCenterY + 0.015 * lensW, 0.062);
+    const knurlGeo = new THREE.BoxGeometry(0.002, 0.0022, 0.011);
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2;
+      const rib = new THREE.Mesh(knurlGeo, mat);
+      rib.position.set(
+        Math.cos(a) * 0.0176 * lensW,
+        tubeCenterY + Math.sin(a) * 0.0176 * lensW,
+        0.062
+      );
+      rib.rotation.z = a;
+      scaled.add(rib);
+    }
+
+    const indexPip = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.0024, 0.005), mats.chromeSteel);
+    indexPip.position.set(0, tubeCenterY + 0.0176 * lensW, 0.052);
+    scaled.add(indexPip);
+
+    const throwLever = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0034, 0.018, 12), mats.chromeSteel);
+    throwLever.rotation.z = -0.62;
+    throwLever.position.set(0.016 * lensW, tubeCenterY + 0.0155 * lensW, 0.062);
     scaled.add(throwLever);
 
-    // Low-profile capped tactical turrets
-    const elevCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0076, 0.011, 18), mats.darkSteel);
-    elevCap.position.set(0, tubeCenterY + 0.017 * lensW, -0.008);
+    // Knurled tri-turret tactical saddle (elevation, windage, side illumination dial)
+    const elevCap = buildKnurledTurret(0.0074, 0.0115, mats.darkSteel, mats.chromeSteel, 12);
+    elevCap.position.set(0, tubeCenterY + 0.0138 * lensW, -0.008);
     scaled.add(elevCap);
 
-    const windCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0072, 0.01, 18), mats.darkSteel);
-    windCap.rotation.z = Math.PI * 0.5;
-    windCap.position.set(0.017 * lensW, tubeCenterY, -0.008);
+    const windCap = buildKnurledTurret(0.0068, 0.0105, mats.darkSteel, mats.chromeSteel, 12);
+    windCap.rotation.z = -Math.PI * 0.5;
+    windCap.position.set(0.0138 * lensW, tubeCenterY, -0.008);
     scaled.add(windCap);
 
-    // Rubberized eyepiece bezel + recessed dark chambers & coated lenses
-    const eyeRing = new THREE.Mesh(new THREE.TorusGeometry(0.0162 * lensW, 0.0018, 10, 28), mats.rubber);
+    const illumCap = buildKnurledTurret(0.0068, 0.01, mats.darkSteel, mats.chromeSteel, 10);
+    illumCap.rotation.z = Math.PI * 0.5;
+    illumCap.position.set(-0.0138 * lensW, tubeCenterY, -0.008);
+    scaled.add(illumCap);
+
+    // Smooth 36-seg rubberized eyepiece bezel + recessed dark chambers, reticle & coated lenses
+    const eyeRing = new THREE.Mesh(new THREE.TorusGeometry(0.0162 * lensW, 0.0018, 12, 36), mats.rubber);
     eyeRing.position.set(0, tubeCenterY, 0.1045);
     scaled.add(eyeRing);
 
-    const objBack = new THREE.Mesh(new THREE.CircleGeometry(0.0136 * lensW, 22), mats.rubber);
+    const objBack = new THREE.Mesh(new THREE.CircleGeometry(0.0136 * lensW, 28), mats.rubber);
     objBack.position.set(0, tubeCenterY, -0.1075);
     objBack.rotation.y = Math.PI;
     scaled.add(objBack);
 
-    const objLens = new THREE.Mesh(new THREE.CircleGeometry(0.0136 * lensW, 22), mats.opticLens);
+    const objLens = new THREE.Mesh(new THREE.CircleGeometry(0.0136 * lensW, 28), mats.opticLens);
     objLens.position.set(0, tubeCenterY, -0.111);
     objLens.rotation.y = Math.PI;
     scaled.add(objLens);
 
-    const eyeBack = new THREE.Mesh(new THREE.CircleGeometry(0.0142 * lensW, 22), mats.rubber);
-    eyeBack.position.set(0, tubeCenterY, 0.0965);
+    const eyeBack = new THREE.Mesh(new THREE.CircleGeometry(0.0142 * lensW, 28), mats.rubber);
+    eyeBack.position.set(0, tubeCenterY, 0.0955);
     scaled.add(eyeBack);
 
-    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0142 * lensW, 22), mats.opticLens);
-    eyeLens.position.set(0, tubeCenterY, 0.0995);
+    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0142 * lensW, 28), mats.opticLens);
+    eyeLens.position.set(0, tubeCenterY, 0.0992);
     scaled.add(eyeLens);
+
+    buildCrosshairReticle(0.0132 * lensW, 0.1, tubeCenterY, mats.darkSteel, mats.emissiveRed, 'crosshair_dot');
   } else if (variant === 'thermal_holo') {
-    // Armored Electro-Optical Thermal Sight: Dual-bolt QD base + armored chassis + Germanium bell + battery pod + eyecup
+    // Armored Electro-Optical Thermal Sight: CNC heatsink ribs + 3-button pad + knurled dials + cyan thermal reticle
     scaled.add(buildRailClampBase(0.088, mats.darkSteel, mats.chromeSteel));
     addRiserPedestal(0.08, 0.024);
     const baseY = 0.007 + localRise;
@@ -3724,7 +4135,6 @@ function buildOpticSlot(
     scaled.add(neck);
 
     const bodyY = baseY + 0.026;
-    // Chamfered armored thermal electronics housing
     const chassis = new THREE.Mesh(
       extrudeCenteredZ(roundedRectShape(0.044 * lensW, 0.036, 0.0055), 0.094, 0.0022, 0.0022),
       mat
@@ -3732,7 +4142,23 @@ function buildOpticSlot(
     chassis.position.set(0, bodyY, 0);
     scaled.add(chassis);
 
-    // Top 3-button tactile rubber control pad + glowing status dot
+    // Side CNC heat-sink cooling louvers along left & right chassis flanks
+    const louverGeo = new THREE.BoxGeometry(0.0025, 0.02, 0.0036);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        const fin = new THREE.Mesh(louverGeo, mats.darkSteel);
+        fin.position.set(side * (0.0222 * lensW), bodyY + 0.001, -0.026 + i * 0.0085);
+        scaled.add(fin);
+      }
+    }
+
+    // Left-side knurled calibration/focus wheel
+    const focusDial = buildKnurledTurret(0.0068, 0.0075, mats.darkSteel, mats.chromeSteel, 10);
+    focusDial.rotation.z = Math.PI * 0.5;
+    focusDial.position.set(-0.0218 * lensW, bodyY - 0.002, 0.022);
+    scaled.add(focusDial);
+
+    // Top 3-button tactile rubber control pad + 3 raised button caps + glowing amber status LED
     const btnPad = new THREE.Mesh(
       extrudeCenteredZ(roundedRectShape(0.026 * lensW, 0.004, 0.002), 0.042, 0.0008, 0.0008),
       mats.rubber
@@ -3740,24 +4166,33 @@ function buildOpticSlot(
     btnPad.position.set(0, bodyY + 0.019, 0.006);
     scaled.add(btnPad);
 
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.0016, 8, 8), mats.emissiveAmber);
-    led.position.set(0.008 * lensW, bodyY + 0.021, 0.02);
+    for (const bz of [-0.009, 0.002, 0.013]) {
+      const cap = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.012 * lensW, 0.0026, 0.0008), 0.0065, 0.0004, 0.0004),
+        mats.darkSteel
+      );
+      cap.position.set(0, bodyY + 0.0212, bz);
+      scaled.add(cap);
+    }
+
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.0015, 8, 8), mats.emissiveAmber);
+    led.position.set(0.0095 * lensW, bodyY + 0.0215, 0.022);
     scaled.add(led);
 
-    // Right-side cylindrical CR123 battery compartment (watertight) with knurled chrome end-cap
+    // Right-side cylindrical CR123 battery compartment with knurled chrome end-cap
     const batPod = new THREE.Mesh(
-      buildLatheAlongZ([[0, -0.026], [0.0085, -0.026], [0.0085, 0.024], [0, 0.024]], 18),
+      buildLatheAlongZ([[0, -0.026], [0.0085, -0.026], [0.0085, 0.024], [0, 0.024]], 24),
       mats.darkSteel
     );
     batPod.position.set(0.026 * lensW, bodyY - 0.003, 0.008);
     scaled.add(batPod);
 
-    const batCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0092, 0.0092, 0.007, 16), mats.chromeSteel);
-    batCap.rotation.x = Math.PI * 0.5;
-    batCap.position.set(0.026 * lensW, bodyY - 0.003, -0.018);
+    const batCap = buildKnurledTurret(0.009, 0.0072, mats.darkSteel, mats.chromeSteel, 10);
+    batCap.rotation.x = -Math.PI * 0.5;
+    batCap.position.set(0.026 * lensW, bodyY - 0.003, -0.016);
     scaled.add(batCap);
 
-    // Forward watertight stepped Germanium thermal objective lens shroud (outer wall UP, inner recess DOWN!)
+    // Forward watertight stepped Germanium thermal objective lens shroud
     const objBell = new THREE.Mesh(
       buildLatheAlongZ(
         [
@@ -3768,52 +4203,57 @@ function buildOpticSlot(
           [0.016 * lensW, 0.056],
           [0, 0.056],
         ],
-        28
+        32
       ),
       mats.darkSteel
     );
     objBell.position.set(0, bodyY, 0);
     scaled.add(objBell);
 
-    const germBack = new THREE.Mesh(new THREE.CircleGeometry(0.0156 * lensW, 22), mats.rubber);
+    const germBack = new THREE.Mesh(new THREE.CircleGeometry(0.0156 * lensW, 28), mats.rubber);
     germBack.position.set(0, bodyY, -0.06);
     germBack.rotation.y = Math.PI;
     scaled.add(germBack);
 
-    const germLens = new THREE.Mesh(new THREE.CircleGeometry(0.0156 * lensW, 22), mats.opticLens);
+    const germLens = new THREE.Mesh(new THREE.CircleGeometry(0.0156 * lensW, 28), mats.opticLens);
     germLens.position.set(0, bodyY, -0.063);
     germLens.rotation.y = Math.PI;
     scaled.add(germLens);
 
-    // Rear watertight accordion rubber eyecup + recessed eyepiece lens
+    // Rear watertight accordion rubber eyecup (36 seg!) + recessed OLED reticle display
     const eyecup = new THREE.Mesh(
       buildLatheAlongZ(
         [
-          [0, -0.056],
-          [0.0135 * lensW, -0.056],
+          [0, -0.052],
+          [0.0135 * lensW, -0.052],
           [0.0135 * lensW, -0.08],
-          [0.017 * lensW, -0.08],
+          [0.0172 * lensW, -0.08],
           [0.0155 * lensW, -0.068],
-          [0.0172 * lensW, -0.058],
+          [0.0174 * lensW, -0.058],
           [0.0155 * lensW, -0.046],
           [0, -0.046],
         ],
-        24
+        36
       ),
       mats.rubber
     );
     eyecup.position.set(0, bodyY, 0);
     scaled.add(eyecup);
 
-    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.013 * lensW, 20), mats.opticLens);
-    eyeLens.position.set(0, bodyY, 0.059);
+    const oledBack = new THREE.Mesh(new THREE.CircleGeometry(0.013 * lensW, 28), mats.darkSteel);
+    oledBack.position.set(0, bodyY, 0.0545);
+    scaled.add(oledBack);
+
+    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.013 * lensW, 28), mats.opticLens);
+    eyeLens.position.set(0, bodyY, 0.0585);
     scaled.add(eyeLens);
+
+    buildCrosshairReticle(0.012 * lensW, 0.0592, bodyY, mats.emissiveCyan, mats.emissiveCyan, 'thermal_bracket');
   } else {
-    // sniper_scope: Dual rail clamps + SOLID machined ring pedestals + watertight scope tube + turrets
+    // sniper_scope: Precision tactical rings + anti-cant bubble level + knurled zero-stop turrets + Mil-Dot reticle
     const baseY = 0.007 + localRise;
     const tubeCenterY = baseY + 0.026;
 
-    // Continuous cantilever scope base rail linking both clamps cleanly
     const baseBridge = new THREE.Mesh(
       extrudeCenteredZ(roundedRectShape(0.021, 0.007, 0.002), 0.106, 0.0009, 0.0009),
       mats.darkSteel
@@ -3828,7 +4268,6 @@ function buildOpticSlot(
 
       addRiserPedestal(0.02, 0.02, zPos);
 
-      // Solid machined ring stem bridging baseY straight up into the bottom of the scope ring
       const stemH = tubeCenterY - baseY - 0.008;
       const ringStem = new THREE.Mesh(
         extrudeCenteredZ(roundedRectShape(0.018, stemH + 0.008, 0.002), 0.018, 0.0009, 0.0009),
@@ -3838,27 +4277,48 @@ function buildOpticSlot(
       scaled.add(ringStem);
 
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.0165 * lensW, 0.004, 12, 24),
+        new THREE.TorusGeometry(0.0165 * lensW, 0.004, 14, 32),
         mats.darkSteel
       );
       ring.position.set(0, tubeCenterY, zPos);
       scaled.add(ring);
 
-      // Ring clamp cap screws
-      const screw = new THREE.Mesh(new THREE.BoxGeometry(0.039 * lensW, 0.005, 0.008), mats.chromeSteel);
+      const screw = new THREE.Mesh(new THREE.BoxGeometry(0.039 * lensW, 0.005, 0.008), mats.darkSteel);
       screw.position.set(0, tubeCenterY, zPos);
       scaled.add(screw);
+
+      for (const sx of [-0.0135, 0.0135]) {
+        const capBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0028, 6), mats.chromeSteel);
+        capBolt.position.set(sx * lensW, tubeCenterY + 0.0178 * lensW, zPos);
+        scaled.add(capBolt);
+      }
     }
 
-    // Watertight closed manifold lathe with thick recessed ocular & objective sunshade walls (zero backface flicker!)
+    // Anti-cant bubble level mounted on left shoulder of rear ring (visible in ADS!)
+    const levelMount = new THREE.Mesh(
+      extrudeCenteredZ(roundedRectShape(0.011, 0.0052, 0.0012), 0.008, 0.0005, 0.0005),
+      mats.darkSteel
+    );
+    levelMount.position.set(-0.021 * lensW, tubeCenterY - 0.005, 0.038);
+    scaled.add(levelMount);
+
+    const levelVial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0016, 0.0016, 0.0085, 10),
+      mats.emissiveCyan
+    );
+    levelVial.rotation.z = Math.PI * 0.5;
+    levelVial.position.set(-0.0215 * lensW, tubeCenterY - 0.0022, 0.038);
+    scaled.add(levelVial);
+
+    // Watertight closed manifold lathe with thick recessed ocular & objective sunshade walls (36 segments!)
     const scopeTube = new THREE.Mesh(
       buildLatheAlongZ(
         [
-          [0, -0.103],
-          [0.0155 * lensW, -0.103],
+          [0, -0.098],
+          [0.0155 * lensW, -0.098],
           [0.0155 * lensW, -0.115],
-          [0.019 * lensW, -0.115],
-          [0.019 * lensW, -0.075],
+          [0.0192 * lensW, -0.115],
+          [0.0192 * lensW, -0.075],
           [0.015 * lensW, -0.055],
           [0.015 * lensW, 0.048],
           [0.024 * lensW, 0.088],
@@ -3867,52 +4327,515 @@ function buildOpticSlot(
           [0.0205 * lensW, 0.13],
           [0, 0.13],
         ],
-        32
+        36
       ),
       mat
     );
     scopeTube.position.set(0, tubeCenterY, 0);
     scaled.add(scopeTube);
 
-    // Rubberized eyepiece diopter bezel ring on eye-side rim
+    // Fluted magnification ring + throw lever
+    const magRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0182 * lensW, 0.0182 * lensW, 0.011, 32),
+      mats.darkSteel
+    );
+    magRing.rotation.x = Math.PI * 0.5;
+    magRing.position.set(0, tubeCenterY, 0.068);
+    scaled.add(magRing);
+
+    const throwLever = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.003, 0.016, 10), mats.chromeSteel);
+    throwLever.rotation.z = 0.55;
+    throwLever.position.set(-0.016 * lensW, tubeCenterY + 0.015 * lensW, 0.068);
+    scaled.add(throwLever);
+
+    // Rubberized eyepiece diopter bezel ring on eye-side rim (36 segments!)
     const eyeCup = new THREE.Mesh(
-      new THREE.TorusGeometry(0.0176 * lensW, 0.002, 10, 28),
+      new THREE.TorusGeometry(0.0176 * lensW, 0.002, 12, 36),
       mats.rubber
     );
     eyeCup.position.set(0, tubeCenterY, 0.1145);
     scaled.add(eyeCup);
 
-    // Knurled precision elevation & windage turrets in contrasting chrome/dark steel
-    const elev = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.009, 0.016, 18), mats.chromeSteel);
-    elev.position.set(0, tubeCenterY + 0.019 * lensW, 0);
+    // Knurled precision elevation, windage & left parallax/illumination turrets
+    const elev = buildKnurledTurret(0.0086, 0.0165, mats.darkSteel, mats.chromeSteel, 14);
+    elev.position.set(0, tubeCenterY + 0.0142 * lensW, 0);
     scaled.add(elev);
 
-    const wind = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.0085, 0.014, 18), mats.chromeSteel);
-    wind.rotation.z = Math.PI * 0.5;
-    wind.position.set(0.019 * lensW, tubeCenterY, 0);
+    const wind = buildKnurledTurret(0.008, 0.0145, mats.darkSteel, mats.chromeSteel, 14);
+    wind.rotation.z = -Math.PI * 0.5;
+    wind.position.set(0.0142 * lensW, tubeCenterY, 0);
     scaled.add(wind);
 
-    // Recessed dark optical chamber backings + anti-reflective coated lenses cleanly inside both rims
-    const objBack = new THREE.Mesh(new THREE.CircleGeometry(0.0202 * lensW, 24), mats.rubber);
+    const parallax = buildKnurledTurret(0.0076, 0.013, mats.darkSteel, mats.chromeSteel, 12);
+    parallax.rotation.z = Math.PI * 0.5;
+    parallax.position.set(-0.0142 * lensW, tubeCenterY, 0);
+    scaled.add(parallax);
+
+    const objBack = new THREE.Mesh(new THREE.CircleGeometry(0.0202 * lensW, 28), mats.rubber);
     objBack.position.set(0, tubeCenterY, -0.1315);
     objBack.rotation.y = Math.PI;
     scaled.add(objBack);
 
-    const objLens = new THREE.Mesh(new THREE.CircleGeometry(0.0202 * lensW, 24), mats.opticLens);
+    const objLens = new THREE.Mesh(new THREE.CircleGeometry(0.0202 * lensW, 28), mats.opticLens);
     objLens.position.set(0, tubeCenterY, -0.135);
     objLens.rotation.y = Math.PI;
     scaled.add(objLens);
 
-    const eyeBack = new THREE.Mesh(new THREE.CircleGeometry(0.0153 * lensW, 22), mats.rubber);
-    eyeBack.position.set(0, tubeCenterY, 0.1045);
+    const eyeBack = new THREE.Mesh(new THREE.CircleGeometry(0.0153 * lensW, 28), mats.rubber);
+    eyeBack.position.set(0, tubeCenterY, 0.1005);
     scaled.add(eyeBack);
 
-    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0153 * lensW, 22), mats.opticLens);
-    eyeLens.position.set(0, tubeCenterY, 0.108);
+    const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0153 * lensW, 28), mats.opticLens);
+    eyeLens.position.set(0, tubeCenterY, 0.1072);
     scaled.add(eyeLens);
+
+    buildCrosshairReticle(0.0144 * lensW, 0.108, tubeCenterY, mats.darkSteel, mats.emissiveRed, 'crosshair_dot');
   }
 
   tagSlot(g, 'optic', interactables);
+  return g;
+}
+
+/**
+ * Modular Front Sight (Barrel Aim Helper) slot builder:
+ * Wraps cleanly around any barrel outer diameter at m.frontSightMountPos
+ * with 7 distinct hardware silhouettes + 'none' (clean barrel tip).
+ */
+function buildFrontSightSlot(
+  config: WeaponConfig,
+  m: ResolvedMechanics,
+  mats: WeaponMaterials,
+  interactables: THREE.Mesh[]
+): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'slot_front_sight';
+  const variant = config.parts.front_sight;
+  if (variant === 'none') return g;
+
+  const mat = mats.bySlot.front_sight;
+  const s = config.dimensions.frontSightScale;
+  const wScale = config.dimensions.frontSightWidth;
+  const hLift = config.dimensions.frontSightHeight;
+  const rBarrel = m.frontSightBarrelRadius;
+
+  g.position.set(m.frontSightMountPos.x, m.frontSightMountPos.y, m.frontSightMountPos.z);
+
+  const collarOuterR = Math.max(rBarrel + 0.0028 * s, rBarrel * 1.15);
+  const towerTopY = Math.max(rBarrel + 0.008, Math.max(0.0375, rBarrel + 0.018) + hLift);
+  const clampWidthX = Math.max(collarOuterR * 1.65, 0.017 * wScale * s);
+
+  const addBarrelClampCollar = (collarLenZ: number, withBottomLug = false) => {
+    const sleeve = new THREE.Mesh(
+      buildLatheAlongZ(
+        [
+          [0, -collarLenZ * 0.5],
+          [collarOuterR * 0.94, -collarLenZ * 0.5],
+          [collarOuterR, -collarLenZ * 0.36],
+          [collarOuterR, collarLenZ * 0.36],
+          [collarOuterR * 0.94, collarLenZ * 0.5],
+          [0, collarLenZ * 0.5],
+        ],
+        24
+      ),
+      mat
+    );
+    g.add(sleeve);
+
+    if (withBottomLug) {
+      const lug = new THREE.Mesh(
+        extrudeCenteredZ(
+          roundedRectShape(0.009 * s, 0.007 * s, 0.0014),
+          collarLenZ * 0.85,
+          0.0008,
+          0.0008
+        ),
+        mats.darkSteel
+      );
+      lug.position.set(0, -collarOuterR - 0.0022 * s, 0);
+      g.add(lug);
+
+      const pin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0017 * s, 0.0017 * s, clampWidthX * 0.95, 10),
+        mats.chromeSteel
+      );
+      pin.rotation.z = Math.PI * 0.5;
+      pin.position.set(0, -collarOuterR - 0.0012 * s, 0);
+      g.add(pin);
+    }
+  };
+
+  if (variant === 'ak_hooded') {
+    // Classic AK tapered tower + transverse windage drum + open-top protective hood & cylindrical post
+    const towerBaseW = Math.max(collarOuterR * 1.78, 0.019 * wScale * s);
+    const fsShape = new THREE.Shape();
+    fsShape.moveTo(-0.014 * s, -collarOuterR * 0.95);
+    fsShape.lineTo(0.014 * s, -collarOuterR * 0.95);
+    fsShape.lineTo(0.011 * s, rBarrel + 0.003);
+    fsShape.lineTo(0.0065 * s, towerTopY);
+    fsShape.lineTo(-0.0075 * s, towerTopY);
+    fsShape.lineTo(-0.011 * s, rBarrel + 0.003);
+    fsShape.closePath();
+
+    const fsBase = new THREE.Mesh(
+      extrudeProfileX(fsShape, towerBaseW, 0.0012, 0.0012),
+      mat
+    );
+    g.add(fsBase);
+
+    addBarrelClampCollar(0.022 * s, false);
+
+    // Transverse cylindrical windage drum housing at top of front sight tower
+    const windDrum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0045 * s, 0.0045 * s, Math.max(collarOuterR * 2.1, 0.025 * wScale * s), 16),
+      mats.darkSteel
+    );
+    windDrum.rotation.z = Math.PI * 0.5;
+    windDrum.position.set(0, towerTopY - 0.001 * s, 0);
+    g.add(windDrum);
+
+    const hoodRad = 0.0102 * s * (0.65 + wScale * 0.35);
+    const hood = new THREE.Mesh(
+      new THREE.TorusGeometry(hoodRad, 0.0022 * s, 12, 24, Math.PI * 1.6),
+      mat
+    );
+    hood.position.set(0, towerTopY + 0.0085 * s, 0);
+    hood.rotation.z = -Math.PI * 0.3;
+    g.add(hood);
+
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0013 * s, 0.0016 * s, 0.0125 * s, 12),
+      mats.chromeSteel
+    );
+    post.position.set(0, towerTopY + 0.0068 * s, 0);
+    g.add(post);
+  } else if (variant === 'ar_aframe') {
+    // Forged AR-15 / M4 A-frame front sight post with twin gas-block clamp rings, twin angled struts & bayonet lug
+    const halfSpanZ = 0.019 * s;
+    const baseThickX = Math.max(collarOuterR * 1.55, 0.015 * wScale * s);
+    addBarrelClampCollar(halfSpanZ * 2.1, true);
+
+    // Front & rear forged A-frame legs rising from collar top to sight shelf
+    const shelfY = towerTopY - 0.002 * s;
+    const footY = rBarrel * 0.72;
+    const legH = Math.hypot(halfSpanZ * 0.78, shelfY - footY);
+    const tilt = Math.atan2(halfSpanZ * 0.78, shelfY - footY);
+
+    for (const dir of [-1, 1]) {
+      const strut = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(baseThickX * 0.62, legH, 0.0016), 0.0075 * s, 0.0008, 0.0008),
+        mat
+      );
+      strut.rotation.x = dir * tilt;
+      strut.position.set(0, (footY + shelfY) * 0.5, dir * halfSpanZ * 0.42);
+      g.add(strut);
+
+      // Taper-pin boss cylinder on lower clamp ring
+      const crossPin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0016 * s, 0.0016 * s, collarOuterR * 2.15, 10),
+        mats.chromeSteel
+      );
+      crossPin.rotation.z = Math.PI * 0.5;
+      crossPin.position.set(0, -collarOuterR * 0.72, dir * halfSpanZ * 0.72);
+      g.add(crossPin);
+    }
+
+    // Upper A-frame deck & square-stepped elevation saddle
+    const topDeck = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.013 * wScale * s, 0.0065 * s, 0.0015),
+        0.022 * s,
+        0.0008,
+        0.0008
+      ),
+      mat
+    );
+    topDeck.position.set(0, shelfY, 0);
+    g.add(topDeck);
+
+    // Protective straight square FSP ears
+    const earOffsetX = 0.0068 * wScale * s;
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.0032 * s, 0.017 * s, 0.001), 0.015 * s, 0.0006, 0.0006),
+        mats.darkSteel
+      );
+      ear.rotation.z = -sx * 0.08;
+      ear.position.set(sx * earOffsetX, shelfY + 0.0085 * s, 0);
+      g.add(ear);
+    }
+
+    // Detent ring & square AR FSP post
+    const detent = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0036 * s, 0.0036 * s, 0.0024 * s, 14),
+      mats.darkSteel
+    );
+    detent.position.set(0, shelfY + 0.0035 * s, 0);
+    g.add(detent);
+
+    const fspPost = new THREE.Mesh(
+      new THREE.BoxGeometry(0.0019 * s, 0.0115 * s, 0.0019 * s),
+      mats.chromeSteel
+    );
+    fspPost.position.set(0, shelfY + 0.009 * s, 0);
+    g.add(fspPost);
+  } else if (variant === 'flip_up_post') {
+    // Magpul MBUS-style folding tactical front sight on low-profile barrel clamp & spring-hinge knuckle
+    addBarrelClampCollar(0.024 * s, false);
+
+    const riserBaseH = Math.max(0.012, towerTopY - rBarrel * 0.55 - 0.006 * s);
+    const mountNeck = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.017 * wScale * s, riserBaseH, 0.0018),
+        0.021 * s,
+        0.0009,
+        0.0009
+      ),
+      mats.darkSteel
+    );
+    mountNeck.position.set(0, rBarrel * 0.55 + riserBaseH * 0.5, 0);
+    g.add(mountNeck);
+
+    // Crossbolt clamp screw + spring pivot knuckle
+    const pivotDrum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0048 * s, 0.0048 * s, 0.022 * wScale * s, 16),
+      mats.darkSteel
+    );
+    pivotDrum.rotation.z = Math.PI * 0.5;
+    pivotDrum.position.set(0, towerTopY - 0.006 * s, 0.004 * s);
+    g.add(pivotDrum);
+
+    const knucklePin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0022 * s, 0.0022 * s, 0.025 * wScale * s, 12),
+      mats.chromeSteel
+    );
+    knucklePin.rotation.z = Math.PI * 0.5;
+    knucklePin.position.set(0, towerTopY - 0.006 * s, 0.004 * s);
+    g.add(knucklePin);
+
+    // Flared chamfered polymer/aluminum tower ears
+    const bridgeY = towerTopY + 0.001 * s;
+    const bridge = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.017 * wScale * s, 0.0065 * s, 0.0015),
+        0.011 * s,
+        0.0007,
+        0.0007
+      ),
+      mat
+    );
+    bridge.position.set(0, bridgeY, -0.001 * s);
+    g.add(bridge);
+
+    for (const sx of [-1, 1]) {
+      const wing = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.0036 * s, 0.0175 * s, 0.0012), 0.011 * s, 0.0006, 0.0006),
+        mat
+      );
+      wing.rotation.z = -sx * 0.14;
+      wing.position.set(sx * 0.0084 * wScale * s, bridgeY + 0.0085 * s, -0.001 * s);
+      g.add(wing);
+    }
+
+    // Knurled toolless elevation wheel + match post
+    const elevDial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0042 * s, 0.0042 * s, 0.003 * s, 16),
+      mats.chromeSteel
+    );
+    elevDial.position.set(0, bridgeY + 0.0038 * s, -0.001 * s);
+    g.add(elevDial);
+
+    const post = new THREE.Mesh(
+      new THREE.BoxGeometry(0.0016 * s, 0.0105 * s, 0.0018 * s),
+      mats.darkSteel
+    );
+    post.position.set(0, bridgeY + 0.009 * s, -0.001 * s);
+    g.add(post);
+  } else if (variant === 'fiber_optic') {
+    // Competition high-vis Fiber-Optic front sight with skeletonized ears & glowing light-pipe collector rod
+    addBarrelClampCollar(0.025 * s, false);
+
+    const baseH = Math.max(0.014, towerTopY - rBarrel * 0.55);
+    const pedestal = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.016 * wScale * s, baseH, 0.0018),
+        0.022 * s,
+        0.0009,
+        0.0009
+      ),
+      mat
+    );
+    pedestal.position.set(0, rBarrel * 0.55 + baseH * 0.5, 0);
+    g.add(pedestal);
+
+    // Front and rear protective fiber bridge pillars
+    const deckY = towerTopY;
+    for (const zDir of [-1, 1]) {
+      const bridgePillar = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.007 * wScale * s, 0.012 * s, 0.0012), 0.0045 * s, 0.0006, 0.0006),
+        mats.darkSteel
+      );
+      bridgePillar.position.set(0, deckY + 0.005 * s, zDir * 0.0082 * s);
+      g.add(bridgePillar);
+    }
+
+    // Curved protective side wings
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.003 * s, 0.0155 * s, 0.001), 0.019 * s, 0.0006, 0.0006),
+        mat
+      );
+      ear.rotation.z = sx * 0.12;
+      ear.position.set(sx * 0.0072 * wScale * s, deckY + 0.007 * s, 0);
+      g.add(ear);
+    }
+
+    // Glowing amber/orange fiber-optic light-pipe tube + shooter-facing glowing bead
+    const fiberRod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0016 * s, 0.0016 * s, 0.0185 * s, 14),
+      mats.emissiveAmber
+    );
+    fiberRod.rotation.x = Math.PI * 0.5;
+    fiberRod.position.set(0, deckY + 0.0095 * s, 0);
+    g.add(fiberRod);
+
+    const fiberBead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0021 * s, 12, 12),
+      mats.emissiveRed
+    );
+    fiberBead.position.set(0, deckY + 0.0095 * s, 0.0095 * s);
+    g.add(fiberBead);
+  } else if (variant === 'tritium_night') {
+    // Wide armored battle-ear night sight carrying high-contrast tritium glowing vial on shooter face
+    addBarrelClampCollar(0.022 * s, false);
+
+    const riserH = Math.max(0.015, towerTopY - rBarrel * 0.55);
+    const block = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.018 * wScale * s, riserH, 0.002),
+        0.018 * s,
+        0.001,
+        0.001
+      ),
+      mat
+    );
+    block.position.set(0, rBarrel * 0.55 + riserH * 0.5, 0);
+    g.add(block);
+
+    const deckY = towerTopY;
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(
+        extrudeCenteredZ(roundedRectShape(0.004 * s, 0.0165 * s, 0.0012), 0.016 * s, 0.0007, 0.0007),
+        mats.darkSteel
+      );
+      ear.position.set(sx * 0.0078 * wScale * s, deckY + 0.0075 * s, 0);
+      g.add(ear);
+    }
+
+    // Thick anti-glare night post blade
+    const blade = new THREE.Mesh(
+      extrudeCenteredZ(roundedRectShape(0.0038 * s, 0.0135 * s, 0.0009), 0.01 * s, 0.0005, 0.0005),
+      mats.darkSteel
+    );
+    blade.position.set(0, deckY + 0.0065 * s, 0);
+    g.add(blade);
+
+    // White ceramic contrast outline collar + cyan glowing tritium lamp facing the eye (+Z)
+    const rimRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0022 * s, 0.0022 * s, 0.0016 * s, 14),
+      mats.chromeSteel
+    );
+    rimRing.rotation.x = Math.PI * 0.5;
+    rimRing.position.set(0, deckY + 0.0102 * s, 0.0052 * s);
+    g.add(rimRing);
+
+    const vial = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0015 * s, 12, 12),
+      mats.emissiveCyan
+    );
+    vial.position.set(0, deckY + 0.0102 * s, 0.0058 * s);
+    g.add(vial);
+  } else if (variant === 'ghost_ring') {
+    // HK MP5-style full 360° circular hooded shroud + centered precision post & brass bead
+    addBarrelClampCollar(0.022 * s, false);
+
+    const neckH = Math.max(0.012, towerTopY - rBarrel * 0.55);
+    const neck = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.012 * wScale * s, neckH, 0.0018),
+        0.016 * s,
+        0.0008,
+        0.0008
+      ),
+      mat
+    );
+    neck.position.set(0, rBarrel * 0.55 + neckH * 0.5, 0);
+    g.add(neck);
+
+    const ringRadius = 0.0105 * s * (0.65 + wScale * 0.35);
+    const ringCenterY = towerTopY + ringRadius * 0.92;
+    const shroudRing = new THREE.Mesh(
+      new THREE.TorusGeometry(ringRadius, 0.0025 * s, 14, 30),
+      mat
+    );
+    shroudRing.position.set(0, ringCenterY, 0);
+    g.add(shroudRing);
+
+    // Outer steel barrel shroud collar reinforcing the ring base
+    const ringPedestal = new THREE.Mesh(
+      extrudeCenteredZ(
+        roundedRectShape(0.009 * wScale * s, 0.007 * s, 0.0015),
+        0.013 * s,
+        0.0006,
+        0.0006
+      ),
+      mats.darkSteel
+    );
+    ringPedestal.position.set(0, towerTopY - 0.001 * s, 0);
+    g.add(ringPedestal);
+
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0011 * s, 0.0015 * s, ringRadius * 1.05, 12),
+      mats.darkSteel
+    );
+    post.position.set(0, ringCenterY - ringRadius * 0.44, 0);
+    g.add(post);
+
+    const bead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0016 * s, 12, 12),
+      mats.brass
+    );
+    bead.position.set(0, ringCenterY, 0.0004 * s);
+    g.add(bead);
+  } else {
+    // rail_blade: Sleek low-profile tactical shark-fin barrel blade
+    addBarrelClampCollar(0.024 * s, false);
+
+    const baseH = Math.max(0.012, towerTopY - rBarrel * 0.55);
+    const finShape = new THREE.Shape();
+    finShape.moveTo(-0.013 * s, 0);
+    finShape.lineTo(0.011 * s, 0);
+    finShape.lineTo(0.0075 * s, baseH + 0.012 * s);
+    finShape.lineTo(0.001 * s, baseH + 0.012 * s);
+    finShape.lineTo(-0.01 * s, baseH * 0.52);
+    finShape.closePath();
+
+    const finMesh = new THREE.Mesh(
+      extrudeProfileX(finShape, 0.0068 * wScale * s, 0.0008, 0.0008),
+      mat
+    );
+    finMesh.position.set(0, rBarrel * 0.55, 0);
+    g.add(finMesh);
+
+    const rampStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.0022 * s, 0.009 * s, 0.0024 * s),
+      mats.emissiveAmber
+    );
+    rampStrip.rotation.x = 0.25;
+    rampStrip.position.set(0, rBarrel * 0.55 + baseH + 0.005 * s, 0.0085 * s);
+    g.add(rampStrip);
+  }
+
+  tagSlot(g, 'front_sight', interactables);
   return g;
 }
 
@@ -4594,6 +5517,7 @@ export function buildWeaponSceneGraph(
   const gripGroup = buildGripSlot(config, m, mats, interactables);
   const muzzleGroup = buildMuzzleSlot(config, m, mats, interactables);
   const opticGroup = buildOpticSlot(config, m, mats, interactables);
+  const frontSightGroup = buildFrontSightSlot(config, m, mats, interactables);
   const underbarrelGroup = buildUnderbarrelSlot(config, m, mats, interactables);
 
   // Static assemblies under Part_Receiver
@@ -4604,6 +5528,7 @@ export function buildWeaponSceneGraph(
     gripGroup,
     muzzleGroup,
     opticGroup,
+    frontSightGroup,
     underbarrelGroup
   );
 
@@ -4762,6 +5687,7 @@ export function buildWeaponSceneGraph(
     'grip',
     'muzzle',
     'optic',
+    'front_sight',
     'underbarrel',
   ];
   for (const s of slots) {
@@ -4800,6 +5726,7 @@ export function buildWeaponSceneGraph(
       grip: gripGroup,
       muzzle: muzzleGroup,
       optic: opticGroup,
+      front_sight: frontSightGroup,
       underbarrel: underbarrelGroup,
     },
     interactables,

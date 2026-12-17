@@ -591,35 +591,35 @@ export class WeaponEngine {
         envMapIntensity: 0.48,
       }),
       opticLens: new THREE.MeshPhysicalMaterial({
-        color: '#1f6ea8',
-        metalness: 0.28,
-        roughness: 0.05,
+        color: '#2563eb',
+        metalness: 0.08,
+        roughness: 0.04,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
         ior: 1.52,
-        envMapIntensity: 1.85,
+        envMapIntensity: 1.15,
         transparent: true,
-        opacity: 0.58,
+        opacity: 0.22,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
       emissiveAmber: new THREE.MeshStandardMaterial({
         color: '#f59e0b',
         emissive: '#f59e0b',
-        emissiveIntensity: 1.4,
-        roughness: 0.25,
+        emissiveIntensity: 1.35,
+        roughness: 0.22,
       }),
       emissiveCyan: new THREE.MeshStandardMaterial({
-        color: '#38bdf8',
-        emissive: '#0ea5e9',
-        emissiveIntensity: 1.8,
+        color: '#22d3ee',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.35,
         roughness: 0.2,
       }),
       emissiveRed: new THREE.MeshStandardMaterial({
-        color: '#ef4444',
-        emissive: '#ef4444',
-        emissiveIntensity: 2.0,
-        roughness: 0.2,
+        color: '#ff2222',
+        emissive: '#ff1414',
+        emissiveIntensity: 1.35,
+        roughness: 0.18,
       }),
     };
   }
@@ -1039,9 +1039,9 @@ export class WeaponEngine {
       case 'ads': {
         const m = this.currentMechanics;
         const aimY = m ? m.socketAdsPos.y : target.y + 0.08;
-        const aimZ = m ? m.socketAdsPos.z + 0.22 : target.z + 0.45;
+        const aimZ = m ? m.socketAdsPos.z + 0.155 : target.z + 0.35;
         target.set(0, aimY, m ? m.socketMuzzlePos.z : target.z - 0.5);
-        pos.set(0.012, aimY + 0.006, aimZ);
+        pos.set(0, aimY, aimZ);
         break;
       }
     }
@@ -1839,7 +1839,7 @@ export class WeaponEngine {
     }
   }
 
-  private stepAnimations(dt: number): boolean {
+  private stepAnimations(dt: number, camDt = dt): boolean {
     let keepAnimating = false;
     const m = this.currentMechanics;
 
@@ -1850,14 +1850,14 @@ export class WeaponEngine {
       keepAnimating = true;
     }
 
-    // Smooth camera focus / reset damping
+    // Smooth camera focus / reset damping (tracks real wall-clock elapsed time so slow frames never stall ADS transitions)
     if (this.camGoalPos && this.camGoalTarget) {
-      const alpha = 1 - Math.exp(-8.5 * dt);
+      const alpha = 1 - Math.exp(-11.5 * camDt);
       this.camera.position.lerp(this.camGoalPos, alpha);
       this.controls.target.lerp(this.camGoalTarget, alpha);
       if (
-        this.camera.position.distanceTo(this.camGoalPos) < 0.002 &&
-        this.controls.target.distanceTo(this.camGoalTarget) < 0.002
+        this.camera.position.distanceTo(this.camGoalPos) < 0.0015 &&
+        this.controls.target.distanceTo(this.camGoalTarget) < 0.0015
       ) {
         this.camera.position.copy(this.camGoalPos);
         this.controls.target.copy(this.camGoalTarget);
@@ -1977,10 +1977,12 @@ export class WeaponEngine {
       if (this.disposed) return;
       this.renderDirty = false;
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+      const rawDt = Math.max(0.001, (now - this.lastFrameTime) / 1000);
+      const dt = Math.min(0.05, rawDt);
+      const camDt = Math.min(0.25, rawDt);
       this.lastFrameTime = now;
 
-      const animActive = this.stepAnimations(dt);
+      const animActive = this.stepAnimations(dt, camDt);
       const controlsMoved = this.controls.update();
 
       if (this.rigOverlayEnabled) {

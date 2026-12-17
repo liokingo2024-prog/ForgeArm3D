@@ -252,6 +252,7 @@ test('every weapon slot exposes a width/thickness shape slider and expanded hard
     'gripThickness',
     'muzzleDiameterScale',
     'opticLensScale',
+    'frontSightWidth',
     'underbarrelWidth',
   ]);
 
@@ -307,6 +308,68 @@ test('every weapon slot exposes a width/thickness shape slider and expanded hard
     assert.ok(Number.isFinite(r.socketMuzzlePos.z));
     assert.ok(Number.isFinite(r.socketHandLPos.y));
   }
+});
+
+test('front_sight slot resolves barrel-adaptive collar radius, legacy 9-slot migration, and offline AI prompts', () => {
+  const ak = getInitialWeaponConfig();
+  assert.equal(ak.parts.front_sight, 'ak_hooded');
+  const akM = resolveMechanicalConstraints(ak);
+  assert.ok(akM.frontSightMountPos.z >= akM.barrelEndZ);
+  assert.ok(akM.frontSightBarrelRadius > 0.007);
+
+  const twin = getInitialWeaponConfig();
+  twin.parts.barrel = 'twin_scifi';
+  twin.parts.front_sight = 'fiber_optic';
+  const twinM = resolveMechanicalConstraints(twin);
+  assert.ok(twinM.frontSightMountPos.y > akM.barrelAxisY);
+
+  // Legacy 9-slot AK JSON migrates missing front_sight -> ak_hooded; non-AK migrates -> none
+  const legacyAk = sanitizeWeaponConfig(
+    {
+      name: 'Legacy AK',
+      parts: {
+        receiver: 'ak_stamped',
+        barrel: 'ak_gastube',
+        handguard: 'ak_wood',
+        stock: 'ak_wood',
+        magazine: 'ak_curved',
+        grip: 'ak_slanted',
+        muzzle: 'slant_brake',
+        optic: 'none',
+        underbarrel: 'none',
+      },
+    },
+    STARTER_PRESETS[1].config
+  );
+  assert.equal(legacyAk.parts.front_sight, 'ak_hooded');
+
+  const legacyM4 = sanitizeWeaponConfig(
+    {
+      name: 'Legacy M4',
+      parts: {
+        receiver: 'ar_flattop',
+        barrel: 'heavy_sniper',
+        handguard: 'tactical_mlok',
+        stock: 'tactical_carbine',
+        magazine: 'ar_stanag',
+        grip: 'tactical_ergo',
+        muzzle: 'flash_hider',
+        optic: 'red_dot',
+        underbarrel: 'vertical_grip',
+      },
+    },
+    STARTER_PRESETS[0].config
+  );
+  assert.equal(legacyM4.parts.front_sight, 'none');
+
+  // Offline prompt switches and removes front sight while preserving other parts
+  const added = parseOfflineKeywordPrompt('swap to fiber optic front sight', ak);
+  assert.equal(added.config.parts.front_sight, 'fiber_optic');
+  assert.equal(added.config.parts.receiver, 'ak_stamped');
+
+  const removed = parseOfflineKeywordPrompt('remove front sight', added.config);
+  assert.equal(removed.config.parts.front_sight, 'none');
+  assert.equal(removed.config.parts.barrel, 'ak_gastube');
 });
 
 test('GLB export quality specs expose 500, 1K, 2K, and 4K tiers with valid filenames and size labels', () => {

@@ -57,11 +57,11 @@ service cloud.firestore {
       return m is map
         && m.keys().hasAll([
           'receiver', 'barrel', 'handguard', 'stock',
-          'magazine', 'grip', 'muzzle', 'optic', 'underbarrel'
+          'magazine', 'grip', 'muzzle', 'optic', 'front_sight', 'underbarrel'
         ])
         && m.keys().hasOnly([
           'receiver', 'barrel', 'handguard', 'stock',
-          'magazine', 'grip', 'muzzle', 'optic', 'underbarrel'
+          'magazine', 'grip', 'muzzle', 'optic', 'front_sight', 'underbarrel'
         ]);
     }
 
@@ -78,6 +78,7 @@ service cloud.firestore {
           'gripLength', 'gripAngle', 'gripThickness',
           'muzzleScale', 'muzzleLengthScale', 'muzzleDiameterScale',
           'opticOffset', 'opticScale', 'opticMountHeight', 'opticLensScale',
+          'frontSightOffset', 'frontSightHeight', 'frontSightScale', 'frontSightWidth',
           'underbarrelOffset', 'underbarrelScale', 'underbarrelWidth', 'underbarrelDrop'
         ]);
     }

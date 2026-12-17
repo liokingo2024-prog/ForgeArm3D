@@ -28,6 +28,7 @@ CRITICAL RULES:
    - grip: ak_slanted | tactical_ergo | rubber_overmold | skeleton_cnc | cqb_vertical | angled_pdw | precision_palm
    - muzzle: none | slant_brake | suppressor | osp_rectangular | tank_brake | flash_hider | linear_comp | breacher_spike
    - optic: none | iron_sights | red_dot | micro_reflex | acog | lpvo_tactical | sniper_scope | thermal_holo
+   - front_sight: none | ak_hooded | ar_aframe | flip_up_post | fiber_optic | tritium_night | ghost_ring | rail_blade
    - underbarrel: none | vertical_grip | angled_grip | handstop_kit | tactical_light | tactical_laser | bipod | grenade_launcher | masterkey_shotgun
    - pattern: solid | wood | carbon | digital_camo | tiger_stripe | hex_tech | brushed_steel
 4. Colors must be 6-digit hex strings like "#2b3138". Keep dimensions within realistic bounds.`;
@@ -64,6 +65,7 @@ const gunsmithResponseSchema = {
             grip: { type: Type.STRING },
             muzzle: { type: Type.STRING },
             optic: { type: Type.STRING },
+            front_sight: { type: Type.STRING },
             underbarrel: { type: Type.STRING },
           },
         },
@@ -100,6 +102,10 @@ const gunsmithResponseSchema = {
             opticScale: { type: Type.NUMBER },
             opticMountHeight: { type: Type.NUMBER },
             opticLensScale: { type: Type.NUMBER },
+            frontSightOffset: { type: Type.NUMBER },
+            frontSightHeight: { type: Type.NUMBER },
+            frontSightScale: { type: Type.NUMBER },
+            frontSightWidth: { type: Type.NUMBER },
             underbarrelOffset: { type: Type.NUMBER },
             underbarrelScale: { type: Type.NUMBER },
             underbarrelWidth: { type: Type.NUMBER },
@@ -117,6 +123,7 @@ const gunsmithResponseSchema = {
             grip: partPaintSchema,
             muzzle: partPaintSchema,
             optic: partPaintSchema,
+            front_sight: partPaintSchema,
             underbarrel: partPaintSchema,
           },
         },

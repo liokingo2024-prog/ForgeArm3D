@@ -97,7 +97,7 @@
         },
         "parts": {
           "type": "object",
-          "description": "Selected variant IDs for all 9 weapon slots."
+          "description": "Selected variant IDs for all 10 weapon slots."
         },
         "dimensions": {
           "type": "object",

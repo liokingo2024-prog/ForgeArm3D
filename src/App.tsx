@@ -81,7 +81,7 @@ export default function App() {
   const [hoveredBone, setHoveredBone] = useState<HoveredRigBoneInfo | null>(null);
   const [telemetry, setTelemetry] = useState<ViewportTelemetry>({
     triangles: 0,
-    partCount: 8,
+    partCount: 9,
     lengthCm: 88,
   });
   const [rigNodes, setRigNodes] = useState<ProjectedRigNode[]>([]);
@@ -218,8 +218,9 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         handleRedo();
-      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '9') {
-        const slot = SLOT_ORDER[Number(e.key) - 1];
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key >= '0' && e.key <= '9') {
+        const slotIndex = e.key === '0' ? 9 : Number(e.key) - 1;
+        const slot = SLOT_ORDER[slotIndex];
         if (slot) {
           e.preventDefault();
           handleSelectSlot(slot);

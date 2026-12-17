@@ -7,6 +7,7 @@ export type SlotId =
   | 'grip'
   | 'muzzle'
   | 'optic'
+  | 'front_sight'
   | 'underbarrel';
 
 export type ReceiverVariant =
@@ -89,6 +90,16 @@ export type OpticVariant =
   | 'lpvo_tactical'
   | 'thermal_holo';
 
+export type FrontSightVariant =
+  | 'none'
+  | 'ak_hooded'
+  | 'ar_aframe'
+  | 'flip_up_post'
+  | 'fiber_optic'
+  | 'tritium_night'
+  | 'ghost_ring'
+  | 'rail_blade';
+
 export type UnderbarrelVariant =
   | 'none'
   | 'vertical_grip'
@@ -122,6 +133,7 @@ export interface WeaponParts {
   grip: GripVariant;
   muzzle: MuzzleVariant;
   optic: OpticVariant;
+  front_sight: FrontSightVariant;
   underbarrel: UnderbarrelVariant;
 }
 
@@ -156,6 +168,10 @@ export interface WeaponDimensions {
   opticScale: number;
   opticMountHeight: number;
   opticLensScale: number;
+  frontSightOffset: number;
+  frontSightHeight: number;
+  frontSightScale: number;
+  frontSightWidth: number;
   underbarrelOffset: number;
   underbarrelScale: number;
   underbarrelWidth: number;
@@ -219,6 +235,8 @@ export interface ResolvedMechanics {
   magwellPos: Vec3Tuple;
   stockAttachPos: Vec3Tuple;
   opticMountPos: Vec3Tuple;
+  frontSightMountPos: Vec3Tuple;
+  frontSightBarrelRadius: number;
   underbarrelMountPos: Vec3Tuple;
   gripPivotPos: Vec3Tuple;
   socketMuzzlePos: Vec3Tuple;

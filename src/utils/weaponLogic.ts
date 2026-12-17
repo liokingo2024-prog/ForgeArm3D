@@ -117,6 +117,33 @@ export function resolveMechanicalConstraints(config: WeaponConfig): ResolvedMech
     z: opticZ,
   };
 
+  // Front sight mount seated flush around the exposed barrel tip (handles every barrel profile cleanly)
+  const frontSightRawR = d.barrelThickness;
+  const frontSightBarrelRadius =
+    parts.barrel === 'integral_suppressed'
+      ? Math.max(frontSightRawR * 1.95, 0.019)
+      : parts.barrel === 'carbon_wrapped'
+        ? frontSightRawR * 1.44
+        : parts.barrel === 'heavy_sniper'
+          ? frontSightRawR * 1.28
+          : parts.barrel === 'finned_lmg'
+            ? frontSightRawR * 1.18
+            : parts.barrel === 'twin_scifi'
+              ? frontSightRawR * 0.88
+              : parts.barrel === 'compact_smg'
+                ? frontSightRawR * 1.02
+                : frontSightRawR * 0.95;
+  const clampedFrontSightOffset = clamp(
+    d.frontSightOffset,
+    0.014,
+    Math.max(0.02, d.barrelLength - 0.03)
+  );
+  const frontSightMountPos = {
+    x: 0,
+    y: parts.barrel === 'twin_scifi' ? barrelAxisY + frontSightRawR * 1.15 : barrelAxisY,
+    z: barrelEndZ + clampedFrontSightOffset,
+  };
+
   // Underbarrel mount along handguard underside (scaled by handguardHeight)
   const ubRatio = clamp(d.underbarrelOffset, 0.16, 0.86);
   const underbarrelZ =
@@ -563,6 +590,8 @@ export function resolveMechanicalConstraints(config: WeaponConfig): ResolvedMech
     magwellPos: { x: 0, y: magwellY, z: magwellZ },
     stockAttachPos,
     opticMountPos,
+    frontSightMountPos,
+    frontSightBarrelRadius,
     underbarrelMountPos,
     gripPivotPos,
     socketMuzzlePos,
@@ -630,7 +659,7 @@ export function harmonizeAccentColor(hex: string): string {
 export function getSlotsInPaintGroup(sourceSlot: SlotId, group: PaintGroup): SlotId[] {
   if (group === 'single') return [sourceSlot];
   if (group === 'all') return [...SLOT_ORDER];
-  if (group === 'metal') return ['receiver', 'barrel', 'muzzle', 'optic'];
+  if (group === 'metal') return ['receiver', 'barrel', 'muzzle', 'optic', 'front_sight'];
   if (group === 'furniture') return ['handguard', 'stock', 'grip'];
   if (group === 'attachments') return ['magazine', 'optic', 'underbarrel', 'muzzle'];
   return [sourceSlot];
@@ -684,6 +713,10 @@ export function sanitizeWeaponConfig(raw: unknown, fallback: WeaponConfig): Weap
           (next.parts as unknown as Record<string, string>)[slot] = val;
         }
       }
+    }
+    // Backward-compatible migration for legacy 9-slot JSON / Cloud Armory builds
+    if (typeof rawParts.front_sight !== 'string') {
+      next.parts.front_sight = next.parts.barrel === 'ak_gastube' ? 'ak_hooded' : 'none';
     }
   }
 
@@ -739,6 +772,10 @@ export function sanitizeWeaponConfig(raw: unknown, fallback: WeaponConfig): Weap
         }
       }
     }
+    // If importing a legacy 9-slot paint map without front_sight, match barrel metal finish
+    if (!rawPaints.front_sight || typeof rawPaints.front_sight !== 'object') {
+      next.paints.front_sight = { ...next.paints.barrel };
+    }
   }
 
   return next;
@@ -788,6 +825,7 @@ export function parseOfflineKeywordPrompt(
       next.parts.stock = 'precision_sniper';
       next.parts.grip = 'precision_palm';
       next.parts.optic = 'sniper_scope';
+      next.parts.front_sight = 'none';
       next.parts.muzzle = 'tank_brake';
       next.parts.underbarrel = 'bipod';
       next.dimensions.barrelLength = 0.56;
@@ -798,6 +836,7 @@ export function parseOfflineKeywordPrompt(
       next.parts.handguard = 'compact_shroud';
       next.parts.magazine = 'smg_stick';
       next.parts.stock = 'skeleton_folder';
+      next.parts.front_sight = 'ghost_ring';
       next.dimensions.barrelLength = 0.22;
       next.dimensions.handguardLength = 0.14;
       notes.push('Compact SMG setup');
@@ -921,6 +960,32 @@ export function parseOfflineKeywordPrompt(
   } else if (/\b(no optic|remove optic)\b/.test(q)) {
     next.parts.optic = 'none';
     notes.push('Removed optic');
+  }
+
+  if (/\b(no front sight|remove front sight|without front sight|clean barrel tip)\b/.test(q)) {
+    next.parts.front_sight = 'none';
+    notes.push('Removed front sight');
+  } else if (/\b(fiber[- ]?optic)\b/.test(q)) {
+    next.parts.front_sight = 'fiber_optic';
+    notes.push('Fiber-optic front sight');
+  } else if (/\b(tritium|night sight)\b/.test(q)) {
+    next.parts.front_sight = 'tritium_night';
+    notes.push('Tritium night front sight');
+  } else if (/\b(a-?frame|fsp)\b/.test(q)) {
+    next.parts.front_sight = 'ar_aframe';
+    notes.push('AR A-Frame front sight');
+  } else if (/\b(flip-?up front sight|mbus)\b/.test(q)) {
+    next.parts.front_sight = 'flip_up_post';
+    notes.push('Flip-up front sight');
+  } else if (/\b(ghost ring front|hk front|hooded ring)\b/.test(q)) {
+    next.parts.front_sight = 'ghost_ring';
+    notes.push('HK hooded ring front sight');
+  } else if (/\b(blade front sight|rail blade)\b/.test(q)) {
+    next.parts.front_sight = 'rail_blade';
+    notes.push('Tactical blade front sight');
+  } else if (/\b(ak front sight|hooded front sight|hooded post)\b/.test(q)) {
+    next.parts.front_sight = 'ak_hooded';
+    notes.push('AK hooded front sight');
   }
 
   if (/\b(masterkey|shotgun|12g)\b/.test(q)) {

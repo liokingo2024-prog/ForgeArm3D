@@ -26,6 +26,7 @@ function createTestMaterials(): WeaponMaterials {
       grip: pbr,
       muzzle: pbr,
       optic: pbr,
+      front_sight: pbr,
       underbarrel: pbr,
     },
     darkSteel: std,
@@ -110,7 +111,7 @@ function inspectSolidGeometry(geo: THREE.BufferGeometry): {
   return { signedVolume, openEdges, hasNonFinite, triangleCount };
 }
 
-test('all variants across all 9 slots have outward-facing watertight solid geometry with finite normals', () => {
+test('all variants across all 10 slots have outward-facing watertight solid geometry with finite normals', () => {
   const mats = createTestMaterials();
   for (const spec of Object.values(SLOT_SPECS)) {
     for (const variant of spec.variants) {
@@ -237,6 +238,45 @@ test('twin_scifi couples cleanly with every muzzle variant and skeleton_cnc/muzz
       assert.ok(stats.signedVolume > 0, `skeleton_cnc extreme ${JSON.stringify(ext)} inverted`);
       assert.equal(stats.openEdges, 0, `skeleton_cnc extreme ${JSON.stringify(ext)} open edges`);
     });
+  }
+});
+
+test('ak_gastube barrel tip stays clean when front_sight is none and all 7 front sights adapt watertightly across barrel profiles', () => {
+  const mats = createTestMaterials();
+  const cleanAk = cloneWeaponConfig(STARTER_PRESETS[0].config);
+  cleanAk.parts.barrel = 'ak_gastube';
+  cleanAk.parts.front_sight = 'none';
+  cleanAk.parts.muzzle = 'none';
+  const cleanM = resolveMechanicalConstraints(cleanAk);
+  const cleanRig = buildWeaponSceneGraph(cleanAk, cleanM, mats);
+  assert.equal(cleanRig.slotGroups.front_sight.children.length, 0);
+
+  for (const barrel of ['ak_gastube', 'integral_suppressed', 'twin_scifi', 'heavy_sniper'] as const) {
+    for (const fs of SLOT_SPECS.front_sight.variants) {
+      const cfg = cloneWeaponConfig(STARTER_PRESETS[0].config);
+      cfg.parts.barrel = barrel;
+      cfg.parts.front_sight = fs.id as typeof cfg.parts.front_sight;
+      cfg.dimensions.frontSightHeight = barrel === 'heavy_sniper' ? 0.012 : -0.004;
+      cfg.dimensions.frontSightScale = barrel === 'integral_suppressed' ? 1.2 : 0.9;
+      const m = resolveMechanicalConstraints(cfg);
+      const rig = buildWeaponSceneGraph(cfg, m, mats);
+      if (fs.id === 'none') {
+        assert.equal(rig.slotGroups.front_sight.children.length, 0);
+      } else {
+        assert.ok(rig.slotGroups.front_sight.children.length > 0, `${barrel}+${fs.id} should render meshes`);
+      }
+      rig.slotGroups.front_sight.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const geo = (obj as THREE.Mesh).geometry;
+        if (geo.type === 'TorusGeometry' && ((geo as THREE.TorusGeometry).parameters?.arc ?? Math.PI * 2) < Math.PI * 1.99) {
+          return;
+        }
+        const stats = inspectSolidGeometry(geo);
+        assert.equal(stats.hasNonFinite, false, `${barrel}+${fs.id} has non-finite vertices`);
+        assert.ok(stats.signedVolume > 0, `${barrel}+${fs.id} inverted winding`);
+        assert.equal(stats.openEdges, 0, `${barrel}+${fs.id} open edges`);
+      });
+    }
   }
 });
 
@@ -554,6 +594,7 @@ test('exported binary GLB embeds metadata and 42 hand bone rotations in WeaponRo
       grip: phys,
       muzzle: phys,
       optic: phys,
+      front_sight: phys,
       underbarrel: phys,
     },
     darkSteel: std,

@@ -95,7 +95,7 @@ export function ComponentBar({
               role="option"
               aria-selected={selected}
               tabIndex={selected ? 0 : -1}
-              title={`${spec.label}: ${off ? 'None' : variant.name} (Key ${index + 1})`}
+              title={`${spec.label}: ${off ? 'None' : variant.name} (Key ${index === 9 ? 0 : index + 1})`}
               onClick={() => onSelectSlot(slotId)}
               onMouseEnter={() => onHoverSlot(slotId)}
               onMouseLeave={() => onHoverSlot(null)}
