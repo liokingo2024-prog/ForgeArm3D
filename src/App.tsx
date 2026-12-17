@@ -18,6 +18,7 @@ import {
 import { WeaponEngine } from './engine/WeaponEngine';
 import {
   CameraViewPreset,
+  ExportMode,
   GlbExportQuality,
   HoveredPartInfo,
   HoveredRigBoneInfo,
@@ -38,7 +39,6 @@ import {
   buildGlbExportFilename,
   createHistory,
   formatExportByteSize,
-  getGlbExportSpec,
   parseOfflineKeywordPrompt,
   pushHistory,
   redoHistory,
@@ -90,6 +90,7 @@ export default function App() {
   const [wireframe, setWireframe] = useState(false);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportMode, setExportMode] = useState<ExportMode>('fps');
   const [exportQuality, setExportQuality] = useState<GlbExportQuality>('1k');
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [cameraView, setCameraView] = useState<CameraViewPreset>('three_quarter');
@@ -388,10 +389,9 @@ export default function App() {
       const engine = engineRef.current;
       if (!engine) return;
       const quality = requestedQuality ?? exportQuality;
-      const spec = getGlbExportSpec(quality);
       setIsExporting(true);
       try {
-        const { blob } = await engine.exportCleanGLB(quality);
+        const { blob, stats } = await engine.exportCleanGLB(quality, exportMode);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         const filename = buildGlbExportFilename(liveConfigRef.current.name, quality);
@@ -405,7 +405,7 @@ export default function App() {
           console.error('Failed to record export count:', err);
         });
         addToast(
-          `Exported ${filename} · ${spec.label} (${spec.textureSize}px · ${formatExportByteSize(blob.size)})`,
+          `Exported ${filename} · ${stats.surfaces} surfaces · ${stats.triangles.toLocaleString()} tris · ${formatExportByteSize(blob.size)}`,
           'success'
         );
       } catch (err) {
@@ -414,7 +414,7 @@ export default function App() {
         setIsExporting(false);
       }
     },
-    [addToast, exportQuality, recordExportActivity]
+    [addToast, exportMode, exportQuality, recordExportActivity]
   );
 
   const handleExportGLB = useCallback(
@@ -431,14 +431,13 @@ export default function App() {
       const engine = engineRef.current;
       if (!engine) return;
       const quality = requestedQuality ?? exportQuality;
-      const spec = getGlbExportSpec(quality);
       setIsExporting(true);
       try {
         const cfg = liveConfigRef.current;
         const solved = resolveMechanicalConstraints(cfg);
 
-        const [{ blob: glbBlob, metadata }, previewPngBytes] = await Promise.all([
-          engine.exportCleanGLB(quality),
+        const [{ blob: glbBlob, metadata, stats }, previewPngBytes] = await Promise.all([
+          engine.exportCleanGLB(quality, exportMode),
           engine.renderTransparentThumbnail(640, 360),
         ]);
         const glbBytes = new Uint8Array(await glbBlob.arrayBuffer());
@@ -487,7 +486,7 @@ export default function App() {
         });
 
         addToast(
-          `Exported ${bundleFilename} · Godot Pack (${spec.label} · ${formatExportByteSize(zipBlob.size)})`,
+          `Exported ${bundleFilename} · ${stats.surfaces} surfaces · ${stats.triangles.toLocaleString()} tris · ${formatExportByteSize(zipBlob.size)}`,
           'success'
         );
       } catch (err) {
@@ -496,7 +495,7 @@ export default function App() {
         setIsExporting(false);
       }
     },
-    [addToast, exportQuality, recordExportActivity]
+    [addToast, exportMode, exportQuality, recordExportActivity]
   );
 
   const handleExportGodotScene = useCallback(
@@ -634,6 +633,8 @@ export default function App() {
         userDisplayName={profile?.displayName ?? user?.displayName ?? user?.email ?? null}
         userPhotoUrl={profile?.photoURL ?? user?.photoURL ?? null}
         savedBuildsCount={savedBuilds.length}
+        exportMode={exportMode}
+        onChangeExportMode={setExportMode}
         exportQuality={exportQuality}
         onChangeExportQuality={setExportQuality}
         onUndo={handleUndo}

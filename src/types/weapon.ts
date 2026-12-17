@@ -113,6 +113,13 @@ export type UnderbarrelVariant =
 
 export type CameraViewPreset = 'three_quarter' | 'right' | 'left' | 'top' | 'ads';
 
+export const EXPORT_MODES = [
+  { id: 'fps', label: 'FPS Optimized', hint: 'Full detail, fewer draw calls' },
+  { id: 'ultra', label: 'Ultra', hint: 'Full detail, separate meshes' },
+  { id: 'mobile', label: 'Mobile', hint: 'Fewer triangles, reduced fine detail' },
+] as const;
+export type ExportMode = typeof EXPORT_MODES[number]['id'];
+
 export type GlbExportQuality = '500' | '1k' | '2k' | '4k';
 
 export interface GlbExportQualitySpec {

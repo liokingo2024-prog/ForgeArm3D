@@ -1,3 +1,4 @@
+import { prepareGameExport } from './gameExport';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
@@ -5,6 +6,7 @@ import { computeMikkTSpaceTangents, mergeVertices } from 'three/addons/utils/Buf
 import { SLOT_ORDER } from '../data/catalog';
 import {
   CameraViewPreset,
+  ExportMode,
   GlbExportQuality,
   GodotWeaponMetadata,
   HoveredPartInfo,
@@ -1539,8 +1541,9 @@ export class WeaponEngine {
   }
 
   public async exportCleanGLB(
-    quality: GlbExportQuality = '1k'
-  ): Promise<{ blob: Blob; metadata: GodotWeaponMetadata }> {
+    quality: GlbExportQuality = '1k',
+    mode: ExportMode = 'fps'
+  ): Promise<{ blob: Blob; metadata: GodotWeaponMetadata; stats: Awaited<ReturnType<typeof prepareGameExport>> }> {
     if (!this.rig || !this.currentMechanics || !this.currentConfig) {
       throw new Error('No weapon geometry available to export.');
     }
@@ -1806,6 +1809,7 @@ export class WeaponEngine {
         }
       });
 
+      const stats = await prepareGameExport(exportRoot, mode, createdGeos);
       partReceiver.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -1823,7 +1827,7 @@ export class WeaponEngine {
         this.currentConfig,
         this.currentMechanics
       );
-      exportRoot.userData = { ...glbExtras };
+      exportRoot.userData = { ...glbExtras, render_stats: stats };
       if (primaryMesh) {
         (primaryMesh as THREE.Mesh).userData = { ...glbExtras };
       }
@@ -1861,6 +1865,7 @@ export class WeaponEngine {
       return {
         blob: new Blob([optimizedBuffer], { type: 'model/gltf-binary' }),
         metadata,
+        stats,
       };
     } finally {
       for (const geo of createdGeos) geo.dispose();

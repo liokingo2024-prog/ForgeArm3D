@@ -15,7 +15,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { STARTER_PRESETS } from '../data/catalog';
-import { GlbExportQuality, StarterPreset } from '../types/weapon';
+import { EXPORT_MODES, ExportMode, GlbExportQuality, StarterPreset } from '../types/weapon';
 import { getGlbExportSpec, GLB_EXPORT_QUALITIES } from '../utils/weaponLogic';
 
 interface Props {
@@ -27,6 +27,8 @@ interface Props {
   userDisplayName: string | null;
   userPhotoUrl: string | null;
   savedBuildsCount: number;
+  exportMode: ExportMode;
+  onChangeExportMode: (mode: ExportMode) => void;
   exportQuality: GlbExportQuality;
   onChangeExportQuality: (quality: GlbExportQuality) => void;
   onUndo: () => void;
@@ -51,6 +53,8 @@ export function TopBar({
   userDisplayName,
   userPhotoUrl,
   savedBuildsCount,
+  exportMode,
+  onChangeExportMode,
   exportQuality,
   onChangeExportQuality,
   onUndo,
@@ -316,7 +320,7 @@ export function TopBar({
               <span>{isExporting ? `Exporting ${activeExportSpec.label}…` : 'Export .GLB'}</span>
               {!isExporting && (
                 <span className="hidden sm:inline rounded bg-[#0B0D10]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-tight">
-                  {activeExportSpec.label}
+                  {exportMode === 'fps' ? 'FPS' : exportMode === 'mobile' ? 'Mobile' : 'Ultra'} · {activeExportSpec.label}
                 </span>
               )}
             </button>
@@ -326,7 +330,7 @@ export function TopBar({
               disabled={isExporting}
               aria-expanded={exportMenuOpen}
               aria-label="GLB export quality options"
-              title="Choose GLB texture quality (500, 1K, 2K, 4K)"
+              title="Choose geometry and texture quality"
               className="inline-flex items-center justify-center border-l border-[#0B0D10]/20 px-2 hover:bg-[#FBBF24] disabled:opacity-60 transition-colors"
             >
               <ChevronDown className="h-3.5 w-3.5" />
@@ -336,13 +340,27 @@ export function TopBar({
           {exportMenuOpen && (
             <div
               role="menu"
-              aria-label="GLB Export Quality"
-              className="absolute right-0 top-full z-50 mt-1.5 w-64 rounded-lg border border-[#262D3B] bg-[#12161F] p-1.5 shadow-2xl"
+              aria-label="Export settings"
+              className="absolute right-0 top-full z-50 mt-1.5 w-72 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-lg border border-[#262D3B] bg-[#12161F] p-1.5 shadow-2xl"
             >
+              <div className="border-b border-[#262D3B] pb-1.5 mb-1.5" role="group" aria-label="Geometry">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#9BA6B8]">Geometry</div>
+                {EXPORT_MODES.map(({id, label, hint}) => (
+                  <button key={id} type="button" role="menuitemradio" aria-checked={exportMode === id}
+                    onClick={() => onChangeExportMode(id)}
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left hover:bg-[#181E2B] aria-checked:bg-[#1D2433]">
+                    <span className="flex flex-col">
+                      <span className="text-xs font-semibold text-[#EDF0F5]">{label}</span>
+                      <span className="text-[11px] text-[#9BA6B8]">{hint}</span>
+                    </span>
+                    {exportMode === id && <Check className="h-3.5 w-3.5 text-[#F59E0B]" />}
+                  </button>
+                ))}
+              </div>
               <div className="px-2.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[#7E899B]">
                 GLB Texture Quality
               </div>
-              <div className="flex flex-col gap-0.5">
+              <div className="grid grid-cols-2 gap-0.5" role="group" aria-label="Texture resolution">
                 {GLB_EXPORT_QUALITIES.map((opt) => {
                   const selected = opt.id === exportQuality;
                   return (
@@ -363,9 +381,8 @@ export function TopBar({
                           <span className="font-mono text-xs font-bold text-[#F3F5F8]">
                             {opt.label}
                           </span>
-                          <span className="text-[11px] text-[#8A94A6]">{opt.resolutionText}</span>
                         </div>
-                        <span className="text-[10px] text-[#6F7B8E]">{opt.tierHint}</span>
+                        <span className="text-[10px] text-[#9BA6B8]">{opt.resolutionText}</span>
                       </div>
                       {selected && <Check className="h-3.5 w-3.5 text-[#F59E0B] shrink-0" />}
                     </button>
