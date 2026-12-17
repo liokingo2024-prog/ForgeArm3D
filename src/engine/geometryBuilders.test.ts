@@ -12,6 +12,7 @@ import {
 import { ALL_MIXAMO_HAND_BONE_NAMES, MIXAMO_FINGERS, resolveMixamoHandRig } from '../utils/handRig';
 import { resolveMechanicalConstraints } from '../utils/weaponLogic';
 import { buildWeaponSceneGraph, WeaponMaterials } from './geometryBuilders';
+import { cappedPin, checkering, edgeBox, socketHead, turnedCylinder } from './hardwareSurfaces';
 
 function createTestMaterials(): WeaponMaterials {
   const pbr = new THREE.MeshPhysicalMaterial();
@@ -30,7 +31,7 @@ function createTestMaterials(): WeaponMaterials {
       underbarrel: pbr,
     },
     darkSteel: std,
-    chromeSteel: std,
+    chromeSteel: new THREE.MeshStandardMaterial({ vertexColors: true }),
     brass: std,
     rubber: std,
     opticLens: std,
@@ -111,6 +112,58 @@ function inspectSolidGeometry(geo: THREE.BufferGeometry): {
   return { signedVolume, openEdges, hasNonFinite, triangleCount };
 }
 
+test('hardware details retain unit normals, finite UVs and nonzero triangle areas', () => {
+  const box = edgeBox(0.02, 0.0015, 0.05);
+  box.computeBoundingBox();
+  const size = box.boundingBox!.getSize(new THREE.Vector3());
+  assert.ok(size.distanceTo(new THREE.Vector3(0.02, 0.0015, 0.05)) < 1e-8);
+  assert.equal(inspectSolidGeometry(box).triangleCount, 44);
+
+  for (const geo of [
+    box, cappedPin(0.0026, 0.04), socketHead(0.0019, 0.002),
+    turnedCylinder(0.004, 0.004, 0.001, 16),
+    turnedCylinder(0.009, 0.011, 0.02, 18),
+    checkering(0.016, 0.013, 0.05),
+  ]) {
+    const { position, normal, uv } = geo.attributes;
+    assert.equal(normal.count, position.count);
+    assert.equal(uv.count, position.count);
+    const n = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      assert.ok(Math.abs(n.fromBufferAttribute(normal, i).length() - 1) < 1e-5);
+      assert.ok(Number.isFinite(uv.getX(i)) && Number.isFinite(uv.getY(i)));
+    }
+    const triangle = new THREE.Triangle();
+    const indexAt = (i: number) => geo.index ? geo.index.getX(i) : i;
+    for (let i = 0; i < (geo.index?.count ?? position.count); i += 3) {
+      triangle.a.fromBufferAttribute(position, indexAt(i));
+      triangle.b.fromBufferAttribute(position, indexAt(i + 1));
+      triangle.c.fromBufferAttribute(position, indexAt(i + 2));
+      assert.ok(triangle.getArea() > 0);
+      const u = indexAt(i), v = indexAt(i + 1), w = indexAt(i + 2);
+      const uvArea = (uv.getX(v) - uv.getX(u)) * (uv.getY(w) - uv.getY(u))
+        - (uv.getX(w) - uv.getX(u)) * (uv.getY(v) - uv.getY(u));
+      assert.ok(Math.abs(uvArea) > 1e-12, 'collapsed UV triangle');
+    }
+  }
+});
+
+test('recess shading is present on both faces of the fasteners', () => {
+  const { position, color } = socketHead(0.004, 0.006).attributes;
+  assert.ok(color.normalized);
+  for (const sign of [-1, 1]) {
+    let floor = false;
+    let lip = false;
+    for (let i = 0; i < position.count; i++) {
+      if (sign * position.getY(i) <= 0) continue;
+      const radius = Math.hypot(position.getX(i), position.getZ(i));
+      if (radius < 0.001 && color.getX(i) < 0.1) floor = true;
+      if (radius > 0.003 && color.getX(i) > 0.95) lip = true;
+    }
+    assert.ok(floor && lip);
+  }
+});
+
 test('all variants across all 10 slots have outward-facing watertight solid geometry with finite normals', () => {
   const mats = createTestMaterials();
   for (const spec of Object.values(SLOT_SPECS)) {
@@ -132,6 +185,9 @@ test('all variants across all 10 slots have outward-facing watertight solid geom
         if (!(obj as THREE.Mesh).isMesh) return;
         const mesh = obj as THREE.Mesh;
         const geo = mesh.geometry;
+        if (mesh.material === mats.chromeSteel) {
+          assert.equal(geo.attributes.color?.count, geo.attributes.position.count);
+        }
         const type = geo.type;
         const isIntentionalSheet =
           type === 'PlaneGeometry' ||
@@ -158,6 +214,7 @@ test('all variants across all 10 slots have outward-facing watertight solid geom
         }
         meshIdx++;
       });
+      if (variant.id !== 'none') assert.ok(meshIdx > 0, `${spec.id}.${variant.id} has no geometry`);
     }
   }
 });
@@ -598,7 +655,7 @@ test('exported binary GLB embeds metadata and 42 hand bone rotations in WeaponRo
       underbarrel: phys,
     },
     darkSteel: std,
-    chromeSteel: std,
+    chromeSteel: new THREE.MeshStandardMaterial({ vertexColors: true }),
     brass: std,
     rubber: std,
     opticLens: std,

@@ -123,7 +123,8 @@ function buildNormalMapCanvas(
       const dy = (bl + 2 * bc + br - (tl + 2 * tc + tr)) * strength;
 
       let nx = -dx;
-      let ny = -dy;
+      // Canvas rows run downwards, while texture V increases upwards.
+      let ny = dy;
       let nz = 1.0;
       const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
       nx *= invLen;
@@ -431,6 +432,9 @@ export class TextureCache {
   }
 
   private generateMaps(paint: PartPaint): ProceduralPBRMaps {
+    // Use finer physical grain on plain finishes without resizing printed patterns.
+    const density: Partial<Record<PartPaint['pattern'], number>> = { solid: 2.5, brushed_steel: 1.85, wood: 1.2 };
+    const repeat = paint.patternScale * (density[paint.pattern] ?? 1);
     const surfaceKey = this.getSurfaceKey(paint);
     const albedoKey = this.getAlbedoKey(paint);
     const cachedSurface = this.surfaceCanvasCache.get(surfaceKey);
@@ -441,11 +445,11 @@ export class TextureCache {
       const metallicRoughnessMap = this.configureTexture(
         cachedSurface.mrCanvas,
         false,
-        paint.patternScale
+        repeat
       );
       return {
-        map: this.configureTexture(cachedAlbedo, true, paint.patternScale),
-        normalMap: this.configureTexture(cachedSurface.normCanvas, false, paint.patternScale),
+        map: this.configureTexture(cachedAlbedo, true, repeat),
+        normalMap: this.configureTexture(cachedSurface.normCanvas, false, repeat),
         roughnessMap: metallicRoughnessMap,
         metalnessMap: metallicRoughnessMap,
       };
@@ -487,11 +491,11 @@ export class TextureCache {
             const pebble = tileNoise(u, v, 64, 64, 37);
             const fine = tileNoise(u, v, 160, 160, 73);
             const sparkle = hashInt(x, y, 107);
-            const stipple = pebble * 0.56 + fine * 0.36 + sparkle * 0.08;
+            const stipple = pebble * 0.22 + fine * 0.54 + sparkle * 0.24;
 
             // Micro-AO darkening inside pebble valleys + soft matte highlights on pebble crests
             const cavity = clamp01((stipple - 0.18) / 0.82);
-            const toneShift = (macro - 0.5) * 14 + (stipple - 0.5) * 13;
+            const toneShift = (macro - 0.5) * 7 + (stipple - 0.5) * 11;
             const aoFactor = 0.91 + cavity * 0.11;
             const i4 = (row + x) * 4;
             albData[i4] = clampByte((pRgb[0] + toneShift) * aoFactor);
@@ -499,10 +503,10 @@ export class TextureCache {
             albData[i4 + 2] = clampByte((pRgb[2] + toneShift) * aoFactor);
             albData[i4 + 3] = 255;
 
-            height[row + x] = 0.5 + (macro - 0.5) * 0.09 + (pebble - 0.5) * 0.22 + (fine - 0.5) * 0.12;
+            height[row + x] = 0.5 + (macro - 0.5) * 0.04 + (stipple - 0.5) * 0.29;
 
-            // Rich tactile roughness variation (168..248) — realistic satin-matte polymer breakup
-            const rv = clampByte(174 + (1 - stipple) * 46 + macro * 26);
+            // Small peaks polish more readily than the valleys in the polymer.
+            const rv = clampByte(180 + (1 - stipple) * 58 + macro * 10);
             rghData[i4] = rv;
             rghData[i4 + 1] = rv;
             rghData[i4 + 2] = rv;
@@ -533,9 +537,9 @@ export class TextureCache {
             const microCrystal = tileNoise(u, v, 256, 256, 211);
             const oilCloud = tileFbm(u, v, 5, 5, 3, 241);
 
-            const mixT = clamp01(0.05 + oilCloud * 0.16 + crystal * 0.08 + brush * 0.08);
+            const mixT = clamp01(0.06 + oilCloud * 0.09 + crystal * 0.05 + brush * 0.15);
             const microTone =
-              (fineBrush - 0.5) * 6.5 + (crystal - 0.5) * 7.5 + (microCrystal - 0.5) * 4.5;
+              (fineBrush - 0.5) * 9 + (crystal - 0.5) * 3 + (microCrystal - 0.5) * 3.5;
             const i4 = (row + x) * 4;
 
             albData[i4] = clampByte(lerp(pRgb[0], sRgb[0], mixT) + microTone);
@@ -547,11 +551,11 @@ export class TextureCache {
               0.5 +
               (brush - 0.5) * 0.09 +
               (fineBrush - 0.5) * 0.08 +
-              (crystal - 0.5) * 0.08 +
+              (crystal - 0.5) * 0.035 +
               (microCrystal - 0.5) * 0.05;
 
-            // High-contrast metallic studio roughness breakup (124..242): satin CNC sheen vs micro-blasted anodized crystal
-            const rv = clampByte(126 + oilCloud * 54 + (1 - fineBrush) * 28 + crystal * 26);
+            // Brush marks influence the reflections more strongly than the colour.
+            const rv = clampByte(148 + oilCloud * 26 + (1 - fineBrush) * 48 + crystal * 18);
             rghData[i4] = rv;
             rghData[i4 + 1] = rv;
             rghData[i4 + 2] = rv;
@@ -579,38 +583,34 @@ export class TextureCache {
             // Flowing organic figure warp along barrel/stock axis (U)
             const warpA = tileFbm(u, v, 2, 3, 3, 307);
             const warpB = tileFbm(u + warpA * 0.18, v, 4, 8, 3, 331);
-            const dxk = u - 0.34;
-            const dyk = v - 0.56;
-            const knot = Math.exp(-(dxk * dxk * 16 + dyk * dyk * 42)) * 0.42;
-
-            // Tighter realistic walnut growth rings with sharp dark latewood lines
-            const ringCoord = v * 19.5 + warpA * 3.6 + warpB * 1.4 + knot * 4.4;
+            // Periodic distances and whole rings keep the figure continuous at UV seams.
+            const dxk = Math.sin(Math.PI * (u - 0.34)) / Math.PI;
+            const dyk = Math.sin(Math.PI * (v - 0.56)) / Math.PI;
+            const knot = Math.exp(-(dxk * dxk * 36 + dyk * dyk * 120));
+            const grainV = v + warpA * 0.085 + warpB * 0.024 + knot * 0.046;
+            const ringCoord = grainV * 32;
             const ringFrac = ringCoord - Math.floor(ringCoord);
-            const earlyToLate = Math.pow(Math.sin(ringFrac * Math.PI), 0.62);
-            // Sharp dark winter-growth vein at the ring boundary
-            const darkVein = Math.pow(Math.max(0, 1 - Math.abs(ringFrac - 0.5) * 6.5), 2.2) * 0.45;
+            const earlyToLate = Math.sin(ringFrac * Math.PI);
+            const darkVein = Math.pow(1 - earlyToLate, 3);
 
-            // Fine longitudinal wood fibers + subtle perpendicular medullary rays (authentic hardwood chatoyance!)
-            const fiber = tileNoise(u, v, 8, 160, 359);
-            const medRay = tileNoise(u, v, 96, 12, 373);
-            const raySheen = medRay > 0.78 ? (medRay - 0.78) * 1.6 : 0;
-
-            // Crisp elongated dark walnut vessels / open pores running along U
-            const poreField = tileNoise(u, v, 14, 240, 389);
-            const poreBreak = tileNoise(u, v, 48, 64, 409);
-            const poreRaw = poreField * 0.74 + poreBreak * 0.26;
-            const isPore = poreRaw > 0.84 ? clamp01((poreRaw - 0.84) / 0.16) : 0;
+            // Fibres follow the same contours as the annual growth rings.
+            const fiber = tileNoise(u, grainV, 12, 224, 359);
+            const medRay = tileNoise(u, v, 128, 16, 373);
+            const raySheen = Math.max(0, medRay - 0.78) * 1.6;
+            const poreField = tileNoise(u, grainV, 28, 288, 389);
+            const poreBreak = tileNoise(u, v, 64, 80, 409);
+            const isPore = clamp01((poreField * 0.74 + poreBreak * 0.26 - 0.77) / 0.23);
 
             const warmMottle = tileFbm(u, v, 3, 4, 3, 433);
             const t = clamp01(
-              0.08 +
-                earlyToLate * 0.54 +
-                darkVein * 0.35 +
-                (fiber - 0.5) * 0.22 +
+              0.31 +
+                earlyToLate * 0.15 +
+                darkVein * 0.32 +
+                (fiber - 0.5) * 0.36 +
                 (warmMottle - 0.5) * 0.22 +
                 isPore * 0.32
             );
-            const poreDarken = 1 - isPore * 0.44;
+            const poreDarken = 1 - isPore * 0.33;
             const rayHighlight = 1 + raySheen * 0.14;
 
             const i4 = (row + x) * 4;
@@ -622,14 +622,14 @@ export class TextureCache {
             // Tactile grain contour + crisp recessed open pores
             height[row + x] =
               0.56 +
-              (1 - earlyToLate) * 0.11 -
-              darkVein * 0.08 +
+              (1 - earlyToLate) * 0.022 -
+              darkVein * 0.049 +
               (fiber - 0.5) * 0.09 -
-              isPore * 0.3;
+              isPore * 0.16;
 
-            // Hand-rubbed satin linseed oil sheen: glossy earlywood flats (142) vs matte dark veins & deep pores (246)
+            // Pores and dense grain scatter the reflection of the oil finish.
             const rv = clampByte(
-              146 + earlyToLate * 42 + darkVein * 28 + isPore * 48 + (warmMottle - 0.5) * 18 - raySheen * 18
+              164 + earlyToLate * 18 + darkVein * 42 + isPore * 48 + (warmMottle - 0.5) * 18 - raySheen * 18
             );
             rghData[i4] = rv;
             rghData[i4 + 1] = rv;
@@ -877,6 +877,18 @@ export class TextureCache {
       }
     }
 
+    // Fine surface scatter stays visible even on the flat fields of printed finishes.
+    for (let i = 0; i < height.length; i++) {
+      const grain = hashInt(i % size, Math.floor(i / size), 809) - 0.5;
+      const offset = i * 4;
+      const roughness = clampByte(rghData[offset] + grain * 18);
+      for (let channel = 0; channel < 3; channel++) {
+        albData[offset + channel] = clampByte(albData[offset + channel] + grain * 5);
+        rghData[offset + channel] = roughness;
+      }
+      height[i] += grain * 0.028;
+    }
+
     // Battle Wear: Carbon fouling + handling patina + exposed raw-metal hairline scratches + micro-pitting
     if (paint.wear > 0.02) {
       const w = paint.wear;
@@ -1033,10 +1045,10 @@ export class TextureCache {
     }
     this.albedoCanvasCache.set(albedoKey, finalAlbCanvas);
 
-    const metallicRoughnessMap = this.configureTexture(finalMrCanvas, false, paint.patternScale);
+    const metallicRoughnessMap = this.configureTexture(finalMrCanvas, false, repeat);
     return {
-      map: this.configureTexture(finalAlbCanvas, true, paint.patternScale),
-      normalMap: this.configureTexture(finalNormCanvas, false, paint.patternScale),
+      map: this.configureTexture(finalAlbCanvas, true, repeat),
+      normalMap: this.configureTexture(finalNormCanvas, false, repeat),
       roughnessMap: metallicRoughnessMap,
       metalnessMap: metallicRoughnessMap,
     };

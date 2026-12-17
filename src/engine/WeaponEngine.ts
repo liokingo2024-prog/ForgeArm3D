@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { computeMikkTSpaceTangents, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SLOT_ORDER } from '../data/catalog';
 import {
   CameraViewPreset,
@@ -120,7 +120,7 @@ function optimizeGeometryForExport(
 
   if (!src.index && src.getAttribute('position')?.count > 0) {
     try {
-      const welded = mergeVertices(src, 1e-4);
+      const welded = mergeVertices(src, 1e-6);
       if (getGeometryByteSize(welded) < getGeometryByteSize(src)) {
         candidate = welded;
         ownsCandidate = true;
@@ -188,6 +188,9 @@ function createGunsmithStudioEnvironment(): THREE.Scene {
   addPanel(1.3, 6.2, [1.6, 3.6, 0.2], [0, 0, 0], '#fff6ea', 5.2);
   // Secondary crisp overhead accent softbox on opposite upper angle
   addPanel(0.95, 5.8, [-2.1, 3.2, -0.4], [0, 0, 0], '#dcebff', 3.4);
+  // Diffuse side cards give dark metals a readable reflection between bright strips.
+  addPanel(6.4, 3.4, [5.2, 0.1, -0.6], [0, 0, 0], '#e1ecff', 0.44);
+  addPanel(6.4, 3.4, [-5.2, 0.1, 0.6], [0, 0, 0], '#f5eaff', 0.4);
   // Warm right-front key card for clean side-flank bevel highlights
   addPanel(3.4, 1.3, [4.2, 0.7, 2.2], [0, 0, 0], '#ffe8cc', 2.4);
   // Cool rim-edge separation strip behind/left
@@ -488,8 +491,8 @@ export class WeaponEngine {
 
   private static readonly AUX_PAINTS: Record<'darkSteel' | 'chromeSteel' | 'brass' | 'rubber', PartPaint> = {
     darkSteel: {
-      primaryColor: '#2d3440',
-      secondaryColor: '#1b2028',
+      primaryColor: '#373e49',
+      secondaryColor: '#222833',
       pattern: 'brushed_steel',
       metalness: 0.9,
       roughness: 0.36,
@@ -515,8 +518,8 @@ export class WeaponEngine {
       wear: 0.05,
     },
     rubber: {
-      primaryColor: '#1b1e23',
-      secondaryColor: '#121418',
+      primaryColor: '#26282a',
+      secondaryColor: '#18191b',
       pattern: 'solid',
       metalness: 0.02,
       roughness: 0.94,
@@ -529,6 +532,7 @@ export class WeaponEngine {
     const bySlot = {} as Record<SlotId, THREE.MeshPhysicalMaterial>;
     for (const slot of SLOT_ORDER) {
       bySlot[slot] = new THREE.MeshPhysicalMaterial({
+        name: slot,
         color: '#ffffff',
         metalness: 0.5,
         roughness: 0.4,
@@ -547,6 +551,7 @@ export class WeaponEngine {
     return {
       bySlot,
       darkSteel: new THREE.MeshStandardMaterial({
+        name: 'darkSteel',
         color: '#ffffff',
         map: darkSteelMaps.map,
         normalMap: darkSteelMaps.normalMap,
@@ -558,6 +563,8 @@ export class WeaponEngine {
         envMapIntensity: 1.45,
       }),
       chromeSteel: new THREE.MeshStandardMaterial({
+        name: 'chromeSteel',
+        vertexColors: true,
         color: '#ffffff',
         map: chromeMaps.map,
         normalMap: chromeMaps.normalMap,
@@ -569,6 +576,7 @@ export class WeaponEngine {
         envMapIntensity: 1.65,
       }),
       brass: new THREE.MeshStandardMaterial({
+        name: 'brass',
         color: '#ffffff',
         map: brassMaps.map,
         normalMap: brassMaps.normalMap,
@@ -580,6 +588,7 @@ export class WeaponEngine {
         envMapIntensity: 1.7,
       }),
       rubber: new THREE.MeshStandardMaterial({
+        name: 'rubber',
         color: '#ffffff',
         map: rubberMaps.map,
         normalMap: rubberMaps.normalMap,
@@ -591,31 +600,35 @@ export class WeaponEngine {
         envMapIntensity: 0.48,
       }),
       opticLens: new THREE.MeshPhysicalMaterial({
-        color: '#2563eb',
-        metalness: 0.08,
-        roughness: 0.04,
+        name: 'opticLens',
+        color: '#367487',
+        metalness: 0.13,
+        roughness: 0.075,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
         ior: 1.52,
         envMapIntensity: 1.15,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.32,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
       emissiveAmber: new THREE.MeshStandardMaterial({
+        name: 'emissiveAmber',
         color: '#f59e0b',
         emissive: '#f59e0b',
         emissiveIntensity: 1.35,
         roughness: 0.22,
       }),
       emissiveCyan: new THREE.MeshStandardMaterial({
+        name: 'emissiveCyan',
         color: '#22d3ee',
         emissive: '#06b6d4',
         emissiveIntensity: 1.35,
         roughness: 0.2,
       }),
       emissiveRed: new THREE.MeshStandardMaterial({
+        name: 'emissiveRed',
         color: '#ff2222',
         emissive: '#ff1414',
         emissiveIntensity: 1.35,
@@ -896,8 +909,8 @@ export class WeaponEngine {
       let anisotropy = 0.0;
       switch (paint.pattern) {
         case 'wood':
-          nScale = 0.62;
-          clearcoat = 0.3 * (1 - paint.wear * 0.45);
+          nScale = 0.5;
+          clearcoat = 0.18 * (1 - paint.wear * 0.45);
           clearcoatRoughness = 0.32;
           break;
         case 'carbon':
@@ -1666,6 +1679,7 @@ export class WeaponEngine {
         // Always emit pure core glTF 2.0 MeshStandardMaterial (never MeshPhysicalMaterial clearcoat/sheen/transmission/ior)
         const stdMat = new THREE.MeshStandardMaterial({
           name: origMat.name,
+          vertexColors: origMat.vertexColors,
           color: origMat.color.clone(),
           metalness: origMat.metalness,
           roughness: origMat.roughness,
@@ -1755,6 +1769,8 @@ export class WeaponEngine {
 
       // 2. Weld non-indexed vertices, deduplicate identical BufferGeometries, bind cloned materials,
       //    strip temporary editor userData, and locate the primary receiver mesh for glTF extras mirroring
+      const mikk = await import('three/addons/libs/mikktspace.module.js');
+      const tangentMeshes = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
       const dedupBuckets = new Map<string, THREE.BufferGeometry[]>();
       const partReceiver = exportRoot.getObjectByName('Part_Receiver') ?? exportRoot;
       let primaryMesh: THREE.Mesh | null = null;
@@ -1764,11 +1780,28 @@ export class WeaponEngine {
         obj.userData = {};
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
-          mesh.geometry = optimizeGeometryForExport(mesh.geometry, dedupBuckets, createdGeos);
           if (Array.isArray(mesh.material)) {
             mesh.material = mesh.material.map((m) => materialMap.get(m) ?? m);
           } else if (mesh.material) {
             mesh.material = materialMap.get(mesh.material) ?? mesh.material;
+          }
+
+          const src = mesh.geometry;
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          if (src.attributes.uv && materials.some(m => (m as THREE.MeshStandardMaterial).normalMap)) {
+            // Split UV seams before welding and never mutate shared viewport buffers.
+            // GLTFExporter flips the texture image, leaving the mesh's UV orientation intact.
+            let baked = tangentMeshes.get(src);
+            if (!baked) {
+              const copy = src.index ? src.toNonIndexed() : src.clone();
+              computeMikkTSpaceTangents(copy, mikk, false);
+              createdGeos.push(copy);
+              baked = optimizeGeometryForExport(copy, dedupBuckets, createdGeos);
+              tangentMeshes.set(src, baked);
+            }
+            mesh.geometry = baked;
+          } else {
+            mesh.geometry = optimizeGeometryForExport(src, dedupBuckets, createdGeos);
           }
         }
       });

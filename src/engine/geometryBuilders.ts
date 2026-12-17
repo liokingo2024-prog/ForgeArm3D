@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cappedPin, checkering, edgeBox, smoothFillets, socketHead, trimLathe, turnedCylinder } from './hardwareSurfaces';
 import { ResolvedMechanics, SlotId, WeaponConfig } from '../types/weapon';
 import { MIXAMO_BONE_PREFIX, MIXAMO_FINGERS, resolveMixamoHandRig } from '../utils/handRig';
 
@@ -150,6 +151,7 @@ function extrudeCenteredZ(
   });
   geo.translate(0, 0, -depth * 0.5);
   applyBoxUVs(geo);
+  smoothFillets(geo);
   return geo;
 }
 
@@ -168,6 +170,7 @@ function extrudeProfileX(
   geo.translate(0, 0, -width * 0.5);
   geo.rotateY(Math.PI * 0.5);
   applyBoxUVs(geo);
+  smoothFillets(geo);
   return geo;
 }
 
@@ -178,6 +181,7 @@ function buildLatheAlongZ(
 ): THREE.LatheGeometry {
   const vecs = points.map(([r, z]) => new THREE.Vector2(Math.max(0, r), z));
   const geo = new THREE.LatheGeometry(vecs, segments);
+  trimLathe(geo);
   geo.rotateX(-Math.PI * 0.5);
 
   // Project true physical arc-length world-scale UVs so steel brushing, carbon weave & wood grain never stretch
@@ -287,9 +291,9 @@ function buildRailClampBase(
 
   // Twin or single cross-bolts with hex/Torx nut heads
   const boltOffsets = length >= 0.056 ? [-length * 0.28, length * 0.28] : [0];
-  const shaftGeo = new THREE.CylinderGeometry(0.0026, 0.0026, 0.03, 12);
+  const shaftGeo = turnedCylinder(0.0026, 0.0026, 0.03, 12);
   shaftGeo.rotateZ(Math.PI * 0.5);
-  const nutGeo = new THREE.CylinderGeometry(0.0042, 0.0042, 0.0042, 6);
+  const nutGeo = socketHead(0.0042, 0.0042);
   nutGeo.rotateZ(Math.PI * 0.5);
 
   for (const bz of boltOffsets) {
@@ -318,7 +322,7 @@ function buildSweptCurvedMagazine(
 ): THREE.Group {
   const g = new THREE.Group();
   const steps = 26;
-  const ringPts = 20;
+  const ringPts = 40;
 
   // Authentic stamped/molded magazine cross-section with front/rear welded spine ridges & side stiffening channels
   const profile: Array<[number, number]> = [];
@@ -405,6 +409,17 @@ function buildSweptCurvedMagazine(
   bodyGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   bodyGeo.setIndex(indices);
   bodyGeo.computeVertexNormals();
+  // The UV seam splits coincident vertices. Give both copies the same lighting.
+  const seamNormal = new THREE.Vector3();
+  const lastNormal = new THREE.Vector3();
+  const normals = bodyGeo.attributes.normal;
+  for (let i = 0; i <= steps; i++) {
+    const a = i * stride;
+    const b = a + ringPts;
+    seamNormal.fromBufferAttribute(normals, a).add(lastNormal.fromBufferAttribute(normals, b)).normalize();
+    normals.setXYZ(a, seamNormal.x, seamNormal.y, seamNormal.z);
+    normals.setXYZ(b, seamNormal.x, seamNormal.y, seamNormal.z);
+  }
   g.add(new THREE.Mesh(bodyGeo, mat));
 
   // Beveled tactical floorplate with front lip & recessed spring retention button
@@ -480,7 +495,7 @@ function buildReceiverSlot(
     g.add(dust);
 
     // Machined stamped receiver rivets on both flanks (metallic detail breaking up flat sides)
-    const rivetGeo = new THREE.CylinderGeometry(0.0026, 0.0026, w + 0.003, 10);
+    const rivetGeo = cappedPin(0.0026, w + 0.0076);
     rivetGeo.rotateZ(Math.PI * 0.5);
     for (const [ry, rz] of [
       [0.012, m.receiverFrontZ + 0.016],
@@ -499,7 +514,7 @@ function buildReceiverSlot(
     const dimpleGeo = extrudeProfileX(dimpleShape, 0.0032, 0.0008, 0.0008);
     for (const side of [-1, 1]) {
       const dimple = new THREE.Mesh(dimpleGeo, mats.darkSteel);
-      dimple.position.set(side * (w * 0.502), m.receiverBottomY + lowerH * 0.42, m.magwellPos.z);
+      dimple.position.set(side * (w * 0.525), m.receiverBottomY + lowerH * 0.42, m.magwellPos.z);
       g.add(dimple);
     }
 
@@ -579,7 +594,7 @@ function buildReceiverSlot(
         g.add(leverArm);
 
         const camPin = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0034, 0.0034, 0.0055, 12),
+          socketHead(0.0034, 0.0055),
           mats.chromeSteel
         );
         camPin.rotation.z = Math.PI * 0.5;
@@ -715,7 +730,7 @@ function buildReceiverSlot(
     g.add(boltCatch);
 
     // Takedown & pivot steel pins
-    const pinGeo = new THREE.CylinderGeometry(0.0038, 0.0038, w + 0.0045, 16);
+    const pinGeo = socketHead(0.0038, w + 0.0068);
     pinGeo.rotateZ(Math.PI * 0.5);
     for (const pz of [m.receiverFrontZ + 0.032, m.receiverRearZ - 0.022]) {
       const pin = new THREE.Mesh(pinGeo, mats.chromeSteel);
@@ -769,7 +784,7 @@ function buildReceiverSlot(
     // Side monolithic charging-handle track + recessed cooling slots + Torx bolts
     for (const side of [-1, 1]) {
       const slotTrack = new THREE.Mesh(
-        new THREE.BoxGeometry(0.0035, 0.0085, len * 0.52),
+        edgeBox(0.0035, 0.0085, len * 0.52),
         mats.rubber
       );
       slotTrack.position.set(side * (hw * 0.96), m.receiverCenterY + 0.008, midZ - len * 0.14);
@@ -777,7 +792,7 @@ function buildReceiverSlot(
 
       for (let i = 0; i < 3; i++) {
         const boltHead = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0032, 0.0032, 0.003, 10),
+          socketHead(0.0032, 0.003),
           mats.chromeSteel
         );
         boltHead.rotation.z = Math.PI * 0.5;
@@ -827,14 +842,14 @@ function buildReceiverSlot(
     cockTube.position.set(0, m.receiverTopY - tubeR * 0.16, m.receiverFrontZ + 0.028);
     g.add(cockTube);
 
-    const cockKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.005, 0.022, 12), mats.rubber);
+    const cockKnob = new THREE.Mesh(turnedCylinder(0.0045, 0.005, 0.022, 12), mats.rubber);
     cockKnob.rotation.z = Math.PI * 0.5;
     cockKnob.position.set(-w * 0.54, m.receiverTopY - tubeR * 0.16, m.receiverFrontZ - 0.036);
     g.add(cockKnob);
 
     // Rear H&K diopter drum sight base
     const drumBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0095, 0.0105, 0.014, 18),
+      turnedCylinder(0.0095, 0.0105, 0.014, 18),
       mats.darkSteel
     );
     drumBase.position.set(0, m.receiverTopY + 0.004, m.receiverRearZ - 0.032);
@@ -842,7 +857,7 @@ function buildReceiverSlot(
 
     // Stamped side stiffening flutes
     for (const side of [-1, 1]) {
-      const flute = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.007, len * 0.74), mats.darkSteel);
+      const flute = new THREE.Mesh(edgeBox(0.003, 0.007, len * 0.74), mats.darkSteel);
       flute.position.set(side * (w * 0.5), m.receiverCenterY - 0.002, midZ);
       g.add(flute);
     }
@@ -892,13 +907,13 @@ function buildReceiverSlot(
     for (const side of [-1, 1]) {
       for (let i = 0; i < 2; i++) {
         const pocket = new THREE.Mesh(
-          new THREE.BoxGeometry(0.0032, lowerH * 0.44, len * 0.24),
+          edgeBox(0.0032, lowerH * 0.44, len * 0.24),
           mats.darkSteel
         );
         pocket.position.set(side * (w * 0.495), m.receiverBottomY + lowerH * 0.48, midZ - 0.04 + i * 0.072);
         g.add(pocket);
       }
-      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.004, 12), mats.chromeSteel);
+      const screw = new THREE.Mesh(socketHead(0.0034, 0.004), mats.chromeSteel);
       screw.rotation.z = Math.PI * 0.5;
       screw.position.set(side * (w * 0.51), m.receiverBottomY + lowerH * 0.78, midZ);
       g.add(screw);
@@ -925,14 +940,14 @@ function buildReceiverSlot(
     for (const side of [-1, 1]) {
       for (let i = 0; i < 3; i++) {
         const ventFrame = new THREE.Mesh(
-          new THREE.BoxGeometry(0.004, 0.011, 0.032),
+          edgeBox(0.004, 0.011, 0.032),
           mats.darkSteel
         );
         ventFrame.position.set(side * (w * 0.5), m.receiverCenterY + 0.006, midZ - 0.045 + i * 0.038);
         g.add(ventFrame);
 
         const vent = new THREE.Mesh(
-          new THREE.BoxGeometry(0.0022, 0.0055, 0.024),
+          edgeBox(0.0022, 0.0055, 0.024),
           mats.emissiveCyan
         );
         vent.position.set(side * (w * 0.52), m.receiverCenterY + 0.006, midZ - 0.045 + i * 0.038);
@@ -1010,7 +1025,7 @@ function buildReceiverSlot(
   g.add(guard);
 
   // Ejection port recess
-  const port = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.016, 0.068), mats.rubber);
+  const port = new THREE.Mesh(edgeBox(0.004, 0.016, 0.068), mats.rubber);
   port.position.set(w * 0.49, m.boltRestPos.y, m.boltRestPos.z);
   g.add(port);
 
@@ -1026,7 +1041,7 @@ function buildReceiverSlot(
     boltBody.position.set(-0.004, 0, 0);
     boltGroup.add(boltBody);
 
-    const boltStem = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.0036, 0.028, 12), mats.chromeSteel);
+    const boltStem = new THREE.Mesh(turnedCylinder(0.003, 0.0036, 0.028, 12), mats.chromeSteel);
     boltStem.rotation.z = Math.PI * 0.36;
     boltStem.position.set(0.014, -0.006, 0.024);
     boltGroup.add(boltStem);
@@ -1041,7 +1056,7 @@ function buildReceiverSlot(
       mats.chromeSteel
     );
     boltGroup.add(carrier);
-    const handleGeo = new THREE.CylinderGeometry(0.0038, 0.0046, 0.024, 14);
+    const handleGeo = turnedCylinder(0.0038, 0.0046, 0.024, 14);
     handleGeo.rotateZ(Math.PI * 0.5);
     const handle = new THREE.Mesh(handleGeo, mats.chromeSteel);
     handle.position.set(0.012, 0, -0.014);
@@ -1067,7 +1082,7 @@ function buildReceiverSlot(
   selectorGroup.position.set(m.selectorPos.x, m.selectorPos.y, m.selectorPos.z);
 
   if (variant === 'ak_stamped' || variant === 'ak12_modern') {
-    const selPivot = new THREE.Mesh(new THREE.CylinderGeometry(0.0058, 0.0058, 0.0052, 16), mats.darkSteel);
+    const selPivot = new THREE.Mesh(turnedCylinder(0.0058, 0.0058, 0.0052, 16), mats.darkSteel);
     selPivot.rotation.z = Math.PI * 0.5;
     selPivot.position.set(0.002, 0, 0);
     selectorGroup.add(selPivot);
@@ -1091,7 +1106,7 @@ function buildReceiverSlot(
     selectorGroup.add(selTab);
   } else {
     // Sleek compact CNC rotary ambidextrous safety selector lever
-    const selDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.0064, 0.0068, 0.0054, 18), mats.darkSteel);
+    const selDrum = new THREE.Mesh(turnedCylinder(0.0064, 0.0068, 0.0054, 18), mats.darkSteel);
     selDrum.rotation.z = Math.PI * 0.5;
     selDrum.position.set(0.0022, 0, 0);
     selectorGroup.add(selDrum);
@@ -1107,7 +1122,7 @@ function buildReceiverSlot(
     lever.position.set(0.0032, 0, 0);
     selectorGroup.add(lever);
 
-    const indicator = new THREE.Mesh(new THREE.BoxGeometry(0.0016, 0.002, 0.011), mats.chromeSteel);
+    const indicator = new THREE.Mesh(edgeBox(0.0016, 0.002, 0.011), mats.chromeSteel);
     indicator.position.set(0.0056, 0, -0.0055);
     selectorGroup.add(indicator);
   }
@@ -1401,7 +1416,7 @@ function buildBarrelSlot(
     const finStep = (finEnd - finStart) / Math.max(1, finCount - 1);
     for (let i = 0; i < finCount; i++) {
       const fin = new THREE.Mesh(
-        new THREE.CylinderGeometry(r * 1.62, r * 1.62, 0.0038, 24),
+        turnedCylinder(r * 1.62, r * 1.62, 0.0038, 24),
         mats.darkSteel
       );
       fin.rotation.x = Math.PI * 0.5;
@@ -1419,7 +1434,7 @@ function buildBarrelSlot(
     g.add(regBlock);
 
     const regPlug = new THREE.Mesh(
-      new THREE.CylinderGeometry(r * 0.78, r * 0.78, 0.016, 16),
+      turnedCylinder(r * 0.78, r * 0.78, 0.016, 16),
       mats.chromeSteel
     );
     regPlug.rotation.x = Math.PI * 0.5;
@@ -1435,7 +1450,7 @@ function buildBarrelSlot(
     g.add(handleCollar);
 
     const handleArm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.005, 0.032, 0.008),
+      edgeBox(0.005, 0.032, 0.008),
       mats.chromeSteel
     );
     handleArm.position.set(r * 1.4, m.barrelAxisY + 0.018, m.barrelStartZ - Math.min(len * 0.35, 0.14));
@@ -1443,7 +1458,7 @@ function buildBarrelSlot(
     g.add(handleArm);
 
     const handleGrip = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0062, 0.0062, 0.072, 14),
+      turnedCylinder(0.0062, 0.0062, 0.072, 14),
       mats.rubber
     );
     handleGrip.rotation.x = Math.PI * 0.5;
@@ -1485,7 +1500,7 @@ function buildBarrelSlot(
     for (let i = 0; i < coilCount; i++) {
       const zPos = m.barrelStartZ - coilStart - (i / Math.max(1, coilCount - 1)) * (coilEnd - coilStart);
       const rib = new THREE.Mesh(
-        new THREE.BoxGeometry(r * 1.24, r * 0.88, 0.0045),
+        edgeBox(r * 1.24, r * 0.88, 0.0045),
         mats.chromeSteel
       );
       rib.position.set(0, m.barrelAxisY, zPos);
@@ -1577,7 +1592,7 @@ function buildHandguardSlot(
     const swellGeo = extrudeProfileX(roundedRectShape(len * 0.62, bulkH * 0.24, bulkH * 0.1), 0.0036, 0.0014, 0.0014);
     for (const side of [-1, 1]) {
       const swell = new THREE.Mesh(swellGeo, mat);
-      swell.position.set(side * (bulkW * 1.04), m.barrelAxisY - bulkH * 0.46, midZ);
+      swell.position.set(side * (bulkW * 1.08 + 0.002), m.barrelAxisY - bulkH * 0.46, midZ);
       g.add(swell);
 
       // Twin cooling ventilation slits between upper and lower walnut handguards
@@ -1645,7 +1660,7 @@ function buildHandguardSlot(
       }
       // Anti-rotation barrel-nut clamp cross-bolts at rear base
       for (const bz of [-0.012, -0.028]) {
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, 0.004, 12), mats.chromeSteel);
+        const bolt = new THREE.Mesh(socketHead(0.0028, 0.004), mats.chromeSteel);
         bolt.rotation.z = Math.PI * 0.5;
         bolt.position.set(side * (rw * 0.88), m.barrelAxisY - rh * 0.72, m.handguardStartZ + bz);
         g.add(bolt);
@@ -1682,7 +1697,7 @@ function buildHandguardSlot(
 
     // Circular barrel cooling ports along 45° diagonal corners between the 4 Picatinny rails
     const portCount = Math.max(3, Math.floor(len / 0.03));
-    const portGeo = new THREE.CylinderGeometry(0.0038, 0.0038, 0.0032, 14);
+    const portGeo = turnedCylinder(0.0038, 0.0038, 0.0032, 14);
     for (const sx of [-1, 1]) {
       for (const sy of [-1, 1]) {
         for (let i = 0; i < portCount; i++) {
@@ -1746,17 +1761,17 @@ function buildHandguardSlot(
     for (const side of [-1, 1]) {
       for (let i = 0; i < slots; i++) {
         const zPos = m.handguardStartZ - 0.024 - i * ((len - 0.044) / Math.max(1, slots - 1));
-        const slot = new THREE.Mesh(new THREE.BoxGeometry(0.0026, 0.0052, 0.017), mats.rubber);
+        const slot = new THREE.Mesh(edgeBox(0.0026, 0.0052, 0.017), mats.rubber);
         slot.position.set(side * (rw + 0.0008), m.barrelAxisY, zPos);
         g.add(slot);
 
-        const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.0028, 10), mats.rubber);
+        const dot = new THREE.Mesh(turnedCylinder(0.0036, 0.0036, 0.0028, 10), mats.rubber);
         dot.rotation.z = Math.PI * 0.5;
         dot.position.set(side * (rw + 0.0008), m.barrelAxisY, zPos + 0.006);
         g.add(dot);
       }
       // Rear clamp tension screws
-      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.004, 10), mats.chromeSteel);
+      const screw = new THREE.Mesh(socketHead(0.003, 0.004), mats.chromeSteel);
       screw.rotation.z = Math.PI * 0.5;
       screw.position.set(side * (rw * 0.96), m.barrelAxisY - rh * 0.55, m.handguardStartZ - 0.014);
       g.add(screw);
@@ -1798,7 +1813,7 @@ function buildHandguardSlot(
       for (let aIdx = 0; aIdx < angles.length; aIdx++) {
         const a = angles[aIdx] + (rIdx % 2 === 0 ? 0 : 0.15);
         const hole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0036, 0.0036, 0.0035, 10),
+          turnedCylinder(0.0036, 0.0036, 0.0035, 10),
           mats.rubber
         );
         hole.position.set(Math.sin(a) * rad, m.barrelAxisY + Math.cos(a) * rad, zPos);
@@ -1813,7 +1828,7 @@ function buildHandguardSlot(
       band.position.set(0, m.barrelAxisY, m.handguardStartZ - len * frac);
       g.add(band);
 
-      const lug = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.009, 0.01), mats.chromeSteel);
+      const lug = new THREE.Mesh(edgeBox(0.012, 0.009, 0.01), mats.chromeSteel);
       lug.position.set(0, m.barrelAxisY - rad * 1.05, m.handguardStartZ - len * frac);
       g.add(lug);
     }
@@ -1835,7 +1850,7 @@ function buildHandguardSlot(
 
     for (const side of [-1, 1]) {
       const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.0025, 0.004, len * 0.72),
+        edgeBox(0.0025, 0.004, len * 0.72),
         mats.emissiveCyan
       );
       strip.position.set(side * (w * 0.96), m.barrelAxisY + 0.002, midZ);
@@ -1879,7 +1894,7 @@ function buildRibbedRecoilPad(
   for (let i = 0; i < ribCount; i++) {
     const t = i / (ribCount - 1);
     const rib = new THREE.Mesh(
-      new THREE.BoxGeometry(width * 0.84, 0.0024, 0.0026),
+      edgeBox(width * 0.84, 0.0024, 0.0026),
       mats.darkSteel
     );
     rib.position.set(0, (t - 0.5) * ribSpan, plateDepth + rubberDepth + 0.0014);
@@ -1900,7 +1915,7 @@ function buildStrutBetween(
 ): THREE.Mesh {
   const dir = new THREE.Vector3().subVectors(b, a);
   const length = Math.max(0.005, dir.length());
-  const geo = new THREE.BoxGeometry(widthX, length, thicknessY);
+  const geo = edgeBox(widthX, length, thicknessY);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.copy(a).add(b).multiplyScalar(0.5);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
@@ -1938,13 +1953,13 @@ function buildStockSlot(
     capGroup.add(endPlate);
 
     for (const dy of [-rh * 0.2, rh * 0.2]) {
-      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.004, 12), mats.chromeSteel);
+      const bolt = new THREE.Mesh(socketHead(0.0032, 0.004), mats.chromeSteel);
       bolt.rotation.x = Math.PI * 0.5;
       bolt.position.set(0, dy, 0.011);
       capGroup.add(bolt);
     }
 
-    const qdCup = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0068, 0.006, 16), mats.darkSteel);
+    const qdCup = new THREE.Mesh(turnedCylinder(0.0068, 0.0068, 0.006, 16), mats.darkSteel);
     qdCup.rotation.x = Math.PI * 0.5;
     qdCup.position.set(0, 0, 0.011);
     capGroup.add(qdCup);
@@ -1971,7 +1986,7 @@ function buildStockSlot(
   // Shared folding hinge knuckle for folding stock architectures
   if (variant === 'skeleton_folder' || variant === 'scar_boot') {
     const knuckle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0072, 0.0072, rh * 0.68, 16),
+      turnedCylinder(0.0072, 0.0072, rh * 0.68, 16),
       mats.chromeSteel
     );
     knuckle.position.set(-rw * 0.46, 0, 0.004);
@@ -1987,11 +2002,11 @@ function buildStockSlot(
     ferrule.position.set(0, 0, 0.01);
     inner.add(ferrule);
 
-    const tangStrip = new THREE.Mesh(new THREE.BoxGeometry(rw * 0.36, 0.004, 0.044), mats.darkSteel);
+    const tangStrip = new THREE.Mesh(edgeBox(rw * 0.36, 0.004, 0.044), mats.darkSteel);
     tangStrip.position.set(0, rh * 0.33, 0.026);
     inner.add(tangStrip);
 
-    const tangScrew = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.004, 10), mats.chromeSteel);
+    const tangScrew = new THREE.Mesh(socketHead(0.0032, 0.004), mats.chromeSteel);
     tangScrew.position.set(0, rh * 0.35, 0.038);
     inner.add(tangScrew);
 
@@ -2027,13 +2042,13 @@ function buildStockSlot(
     buttPlate.position.set(0, buttMidY, len + 0.004);
     inner.add(buttPlate);
 
-    const trapdoor = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.003, 16), mats.chromeSteel);
+    const trapdoor = new THREE.Mesh(turnedCylinder(0.0085, 0.0085, 0.003, 16), mats.chromeSteel);
     trapdoor.rotation.x = Math.PI * 0.5;
     trapdoor.position.set(0, buttMidY + buttH * 0.08, len + 0.0105);
     inner.add(trapdoor);
 
     // 5. Lower rear steel sling swivel bracket + ring
-    const slingBase = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.008, 0.022), mats.darkSteel);
+    const slingBase = new THREE.Mesh(edgeBox(0.012, 0.008, 0.022), mats.darkSteel);
     slingBase.position.set(0, buttBotY + 0.004, len * 0.82);
     inner.add(slingBase);
 
@@ -2054,7 +2069,7 @@ function buildStockSlot(
 
       for (const zFrac of [0.44, 0.72]) {
         const strap = new THREE.Mesh(
-          new THREE.BoxGeometry(stockW * 1.08, buttH * 0.62, 0.008),
+          edgeBox(stockW * 1.08, buttH * 0.62, 0.008),
           mats.darkSteel
         );
         strap.position.set(0, padY - buttH * 0.28, len * zFrac);
@@ -2091,7 +2106,7 @@ function buildStockSlot(
 
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2;
-      const notch = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.006), mats.darkSteel);
+      const notch = new THREE.Mesh(edgeBox(0.004, 0.004, 0.006), mats.darkSteel);
       notch.position.set(Math.cos(a) * 0.0185, tubeY + Math.sin(a) * 0.0185, 0.016);
       inner.add(notch);
     }
@@ -2113,7 +2128,7 @@ function buildStockSlot(
     buffer.position.set(0, tubeY, 0.012);
     inner.add(buffer);
 
-    const lockTrack = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.007, bufLen * 0.92), mats.darkSteel);
+    const lockTrack = new THREE.Mesh(edgeBox(0.01, 0.007, bufLen * 0.92), mats.darkSteel);
     lockTrack.position.set(0, tubeY - 0.016, 0.012 + bufLen * 0.48);
     inner.add(lockTrack);
 
@@ -2151,7 +2166,7 @@ function buildStockSlot(
       inner.add(pod);
 
       const podCap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0112 * sw, 0.0112 * sw, 0.008, 16),
+        turnedCylinder(0.0112 * sw, 0.0112 * sw, 0.008, 16),
         mats.rubber
       );
       podCap.rotation.x = Math.PI * 0.5;
@@ -2168,14 +2183,14 @@ function buildStockSlot(
     latch.rotation.x = 0.24;
     inner.add(latch);
 
-    const latchPin = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, stockW * 0.94, 12), mats.chromeSteel);
+    const latchPin = new THREE.Mesh(turnedCylinder(0.003, 0.003, stockW * 0.94, 12), mats.chromeSteel);
     latchPin.rotation.z = Math.PI * 0.5;
     latchPin.position.set(0, -rh * 0.34 * buttScale - drop * 0.24, len * 0.5);
     inner.add(latchPin);
 
     // Side QD sling swivel cup
     for (const side of [-1, 1]) {
-      const qd = new THREE.Mesh(new THREE.CylinderGeometry(0.0062, 0.0062, 0.004, 16), mats.chromeSteel);
+      const qd = new THREE.Mesh(socketHead(0.0062, 0.004), mats.chromeSteel);
       qd.rotation.z = Math.PI * 0.5;
       qd.position.set(side * (stockW * 0.46), -rh * 0.24 - drop * 0.32, len * 0.84);
       inner.add(qd);
@@ -2205,7 +2220,7 @@ function buildStockSlot(
     hingeBlock.position.set(0, 0, 0.012);
     inner.add(hingeBlock);
 
-    const releaseBtn = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.014, 0.014), mats.chromeSteel);
+    const releaseBtn = new THREE.Mesh(edgeBox(0.008, 0.014, 0.014), mats.chromeSteel);
     releaseBtn.position.set(rw * 0.48, 0, 0.012);
     inner.add(releaseBtn);
 
@@ -2312,13 +2327,13 @@ function buildStockSlot(
 
     const postH = 0.024 + cheekRaise;
     for (const zFrac of [0.36, 0.6]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, postH, 14), mats.chromeSteel);
+      const post = new THREE.Mesh(turnedCylinder(0.0042, 0.0042, postH, 14), mats.chromeSteel);
       post.position.set(0, saddleY - postH * 0.5, len * zFrac);
       inner.add(post);
     }
 
     const cheekDial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0125, 0.0125, stockW * 0.58, 20),
+      socketHead(0.0125, stockW * 0.58),
       mats.chromeSteel
     );
     cheekDial.rotation.z = Math.PI * 0.5;
@@ -2327,7 +2342,7 @@ function buildStockSlot(
 
     // Rear LOP adjustment thumbwheel + twin horizontal chrome guide rods bridging to recoil pad
     const lopDial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.013, 0.013, stockW * 0.62, 20),
+      socketHead(0.013, stockW * 0.62),
       mats.chromeSteel
     );
     lopDial.rotation.z = Math.PI * 0.5;
@@ -2335,7 +2350,7 @@ function buildStockSlot(
     inner.add(lopDial);
 
     for (const dy of [-buttH * 0.28, buttH * 0.28]) {
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.036, 14), mats.chromeSteel);
+      const rod = new THREE.Mesh(turnedCylinder(0.0042, 0.0042, 0.036, 14), mats.chromeSteel);
       rod.rotation.x = Math.PI * 0.5;
       rod.position.set(0, midY + dy, chassisEndZ + 0.014);
       inner.add(rod);
@@ -2387,12 +2402,12 @@ function buildStockSlot(
 
     // Side sling pass-through cutout & button latch
     for (const side of [-1, 1]) {
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.024, 0.01), mats.rubber);
+      const slot = new THREE.Mesh(edgeBox(0.004, 0.024, 0.01), mats.rubber);
       slot.position.set(side * (stockW * 0.47), -rh * 0.34 - drop * 0.3, len * 0.86);
       inner.add(slot);
     }
 
-    const lockButton = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, stockW * 0.98, 16), mats.chromeSteel);
+    const lockButton = new THREE.Mesh(turnedCylinder(0.0065, 0.0065, stockW * 0.98, 16), mats.chromeSteel);
     lockButton.rotation.z = Math.PI * 0.5;
     lockButton.position.set(0, -rh * 0.14 - drop * 0.18, len * 0.38);
     inner.add(lockButton);
@@ -2412,7 +2427,7 @@ function buildStockSlot(
 
     // Side release detent buttons
     for (const side of [-1, 1]) {
-      const det = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.012, 0.016), mats.chromeSteel);
+      const det = new THREE.Mesh(edgeBox(0.006, 0.012, 0.016), mats.chromeSteel);
       det.position.set(side * (rw * 0.54), -rh * 0.14, 0.012);
       inner.add(det);
     }
@@ -2422,7 +2437,7 @@ function buildStockSlot(
     const rodY = rh * 0.04 - drop * 0.25;
     for (const side of [-1, 1]) {
       const rod = new THREE.Mesh(
-        new THREE.BoxGeometry(0.0055, 0.011, len - 0.008),
+        edgeBox(0.0055, 0.011, len - 0.008),
         mats.chromeSteel
       );
       rod.position.set(side * rodSpread, rodY, len * 0.5);
@@ -2430,7 +2445,7 @@ function buildStockSlot(
 
       // Machined locking notches along bottom of rods
       for (let i = 1; i <= 4; i++) {
-        const notch = new THREE.Mesh(new THREE.BoxGeometry(0.0062, 0.003, 0.004), mats.darkSteel);
+        const notch = new THREE.Mesh(edgeBox(0.0062, 0.003, 0.004), mats.darkSteel);
         notch.position.set(side * rodSpread, rodY - 0.0055, len * (0.18 + i * 0.16));
         inner.add(notch);
       }
@@ -2515,7 +2530,7 @@ function buildStockSlot(
     }
 
     // Rear sling slot accent
-    const slot = new THREE.Mesh(new THREE.BoxGeometry(stockW * 1.0, 0.026, 0.012), mats.rubber);
+    const slot = new THREE.Mesh(edgeBox(stockW * 1.0, 0.026, 0.012), mats.rubber);
     slot.position.set(0, (buttTopY + buttBotY) * 0.5 - 0.012, len * 0.86);
     inner.add(slot);
 
@@ -2535,12 +2550,12 @@ function buildStockSlot(
 
     // Side beveled cheek transition plates + recessed sling slots + hex bolts
     for (const side of [-1, 1]) {
-      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.004, 12), mats.chromeSteel);
+      const bolt = new THREE.Mesh(socketHead(0.0035, 0.004), mats.chromeSteel);
       bolt.rotation.z = Math.PI * 0.5;
       bolt.position.set(side * (stockW * 0.55), collarY + collarH * 0.22, 0.016);
       inner.add(bolt);
 
-      const sling = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.022, 0.009), mats.darkSteel);
+      const sling = new THREE.Mesh(edgeBox(0.004, 0.022, 0.009), mats.darkSteel);
       sling.position.set(side * (stockW * 0.54), collarY - collarH * 0.22, 0.016);
       inner.add(sling);
     }
@@ -2617,7 +2632,7 @@ function buildMagazineSlot(
     for (let rIdx = 0; rIdx < roundCount; rIdx++) {
       const frac = (rIdx + 0.5) / roundCount - 0.5;
       const casing = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0036, 0.0036, 0.0282 * wScale, 12),
+        turnedCylinder(0.0036, 0.0036, 0.0282 * wScale, 12),
         mats.brass
       );
       casing.rotation.z = Math.PI * 0.5;
@@ -2662,7 +2677,7 @@ function buildMagazineSlot(
       rib.position.set(0, -0.048 - drumR * 0.86, sideZ);
       tiltGroup.add(rib);
     }
-    const key = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.008, 0.012), mats.chromeSteel);
+    const key = new THREE.Mesh(edgeBox(0.036, 0.008, 0.012), mats.chromeSteel);
     key.position.set(0, -0.048 - drumR * 0.86, -drumDepth * 0.55);
     tiltGroup.add(key);
   } else if (variant === 'coupled_dual') {
@@ -2694,7 +2709,7 @@ function buildMagazineSlot(
     // Top exposed polished metallic brass rifle cartridges seated in the secondary coupled mag feed lips
     for (const rOff of [-0.004 * wScale, 0.004 * wScale]) {
       const cartridge = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0038, 0.0044, 0.044, 14),
+        turnedCylinder(0.0038, 0.0044, 0.044, 14),
         mats.brass
       );
       cartridge.rotation.x = Math.PI * 0.5;
@@ -2714,7 +2729,7 @@ function buildMagazineSlot(
       tiltGroup.add(clamp);
 
       const bolt = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0034, 0.0034, sepX + 0.034 * wScale, 12),
+        socketHead(0.0034, sepX + 0.034 * wScale),
         mats.chromeSteel
       );
       bolt.rotation.z = Math.PI * 0.5;
@@ -2737,7 +2752,7 @@ function buildMagazineSlot(
     for (const side of [-1, 1]) {
       for (const zOff of [-0.018, 0.016]) {
         const rib = new THREE.Mesh(
-          new THREE.BoxGeometry(0.0024, boxH * 0.76, 0.007),
+          edgeBox(0.0024, boxH * 0.76, 0.007),
           mats.darkSteel
         );
         rib.position.set(side * (boxW * 0.51), -boxH * 0.5 + 0.008, zOff);
@@ -2747,7 +2762,7 @@ function buildMagazineSlot(
 
     // Rear chrome round-count witness holes
     for (let i = 0; i < 4; i++) {
-      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.003, 10), mats.chromeSteel);
+      const hole = new THREE.Mesh(turnedCylinder(0.0022, 0.0022, 0.003, 10), mats.chromeSteel);
       hole.rotation.x = Math.PI * 0.5;
       hole.position.set(0, -0.024 - i * (boxH * 0.17), boxD * 0.505);
       tiltGroup.add(hole);
@@ -2771,7 +2786,7 @@ function buildMagazineSlot(
 
     for (const side of [-1, 1]) {
       for (let i = 0; i < 4; i++) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.008, 0.028), mats.emissiveCyan);
+        const bar = new THREE.Mesh(edgeBox(0.0024, 0.008, 0.028), mats.emissiveCyan);
         bar.position.set(side * (0.0175 * wScale), -0.03 - i * 0.018, 0);
         tiltGroup.add(bar);
       }
@@ -2854,13 +2869,13 @@ function buildGripSlot(
     basePlate.position.set(0, -effLen - 0.003, 0.003);
     gripPivot.add(basePlate);
 
-    const hexPlug = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.004, 6), mats.chromeSteel);
+    const hexPlug = new THREE.Mesh(socketHead(0.0042, 0.004), mats.chromeSteel);
     hexPlug.position.set(0, -effLen - 0.009, 0.003);
     gripPivot.add(hexPlug);
 
     // Flush machined Torx accent pins seated cleanly on the solid truss junctions between cutouts
     for (const frac of [0.39, 0.65]) {
-      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0024, width + 0.0035, 12), mats.chromeSteel);
+      const pin = new THREE.Mesh(socketHead(0.0024, width + 0.0035), mats.chromeSteel);
       pin.rotation.z = Math.PI * 0.5;
       pin.position.set(0, -effLen * frac, 0.0015);
       gripPivot.add(pin);
@@ -2894,31 +2909,40 @@ function buildGripSlot(
       const panelGeo = extrudeProfileX(roundedRectShape(0.022, effLen * 0.62, 0.004), 0.0024, 0.0008, 0.0008);
       for (const side of [-1, 1]) {
         const panel = new THREE.Mesh(panelGeo, mats.rubber);
-        panel.position.set(side * (width * 0.5 + 0.0022), -effLen * 0.5, 0.001);
+        panel.position.set(side * (width * 0.5 + 0.0031), -effLen * 0.5, 0.001);
         gripPivot.add(panel);
       }
+      const relief = new THREE.Mesh(checkering(width / 2 + 0.0051, 0.017, effLen * 0.52), mats.rubber);
+      relief.position.set(0, -effLen * 0.5, 0.001);
+      gripPivot.add(relief);
     } else if (variant === 'ak_slanted') {
       // Recessed side checkering medallions + brass/steel bottom grip ferrule on classic AK wood/bakelite grip
       const inlayGeo = extrudeProfileX(roundedRectShape(0.017, effLen * 0.58, 0.004), 0.0018, 0.0007, 0.0007);
       for (const side of [-1, 1]) {
         const inlay = new THREE.Mesh(inlayGeo, mats.darkSteel);
-        inlay.position.set(side * (width * 0.5 + 0.0019), -effLen * 0.5, 0.0015);
+        inlay.position.set(side * (width * 0.5 + 0.0032), -effLen * 0.5, 0.0015);
         gripPivot.add(inlay);
       }
+      const relief = new THREE.Mesh(checkering(width / 2 + 0.0048, 0.013, effLen * 0.48), mats.darkSteel);
+      relief.position.set(0, -effLen * 0.5, 0.0015);
+      gripPivot.add(relief);
     }
 
     if (variant === 'rubber_overmold') {
       // Contrasting textured rubberized overmold wrap sleeve hugging the grip flanks & backstrap
       const wrap = new THREE.Mesh(
-        extrudeCenteredZ(roundedRectShape(width * 1.07, effLen * 0.72, 0.005), 0.026, 0.0018, 0.0018),
+        extrudeCenteredZ(roundedRectShape(width + 0.0065, effLen * 0.72, 0.005), 0.026, 0.0018, 0.0018),
         mats.rubber
       );
       wrap.position.set(0, -effLen * 0.52, 0.004);
       gripPivot.add(wrap);
+      const relief = new THREE.Mesh(checkering(width / 2 + 0.00505, 0.021, effLen * 0.61), mats.rubber);
+      relief.position.copy(wrap.position);
+      gripPivot.add(relief);
     } else if (variant === 'angled_pdw') {
       // Compact horizontal front-strap traction serrations + pinky flare lip
       for (let i = 0; i < 4; i++) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(width * 0.96, 0.0035, 0.005), mats.rubber);
+        const rib = new THREE.Mesh(edgeBox(width * 0.96, 0.0035, 0.005), mats.rubber);
         rib.position.set(0, -effLen * (0.24 + i * 0.17), -0.016);
         gripPivot.add(rib);
       }
@@ -3168,7 +3192,7 @@ function buildMuzzleSlot(
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
         const prong = new THREE.Mesh(
-          new THREE.BoxGeometry(0.0042 * dia, 0.0042 * dia, len * 0.78),
+          edgeBox(0.0042 * dia, 0.0042 * dia, len * 0.78),
           mat
         );
         prong.position.set(
@@ -3288,7 +3312,7 @@ function buildMuzzleSlot(
 
       for (const zOff of [-len * 0.34, -len * 0.56]) {
         const port = new THREE.Mesh(
-          new THREE.BoxGeometry(bodyR * 2.1, bodyR * 0.62, 0.009 * sLen),
+          edgeBox(bodyR * 2.1, bodyR * 0.62, 0.009 * sLen),
           mats.rubber
         );
         port.position.set(0, dy, zOff);
@@ -3419,27 +3443,27 @@ function buildOpticSlot(
   ): THREE.Group => {
     const tg = new THREE.Group();
     const collar = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 1.08, radius * 1.14, height * 0.24, 24),
+      turnedCylinder(radius * 1.08, radius * 1.14, height * 0.24, 24),
       ringMat
     );
     collar.position.y = height * 0.12;
     tg.add(collar);
 
     const drum = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.94, radius, height * 0.68, 24),
+      turnedCylinder(radius * 0.94, radius, height * 0.68, 24),
       bodyMat
     );
     drum.position.y = height * 0.52;
     tg.add(drum);
 
     const cap = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.78, radius * 0.94, height * 0.16, 24),
+      turnedCylinder(radius * 0.78, radius * 0.94, height * 0.16, 24),
       ringMat
     );
     cap.position.y = height * 0.92;
     tg.add(cap);
 
-    const ribGeo = new THREE.BoxGeometry(radius * 0.16, height * 0.56, radius * 0.24);
+    const ribGeo = edgeBox(radius * 0.16, height * 0.56, radius * 0.24);
     for (let i = 0; i < knurlCount; i++) {
       const a = (i / knurlCount) * Math.PI * 2;
       const rib = new THREE.Mesh(ribGeo, bodyMat);
@@ -3464,8 +3488,8 @@ function buildOpticSlot(
     const thick = Math.max(0.00018, radius * 0.018);
 
     // 4 cardinal stadia bars
-    const hGeo = new THREE.BoxGeometry(armLen, thick, 0.00025);
-    const vGeo = new THREE.BoxGeometry(thick, armLen, 0.00025);
+    const hGeo = edgeBox(armLen, thick, 0.00025);
+    const vGeo = edgeBox(thick, armLen, 0.00025);
     for (const dir of [-1, 1]) {
       const hBar = new THREE.Mesh(hGeo, stadiaMat);
       hBar.position.set(dir * (gap + armLen * 0.5), centerY, zPos);
@@ -3481,14 +3505,14 @@ function buildOpticSlot(
     if (style === 'bdc_chevron') {
       // Illuminated ACOG chevron tip + horizontal BDC hash ticks
       for (const side of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.26, thick * 1.4, 0.0003), glowMat);
+        const leg = new THREE.Mesh(edgeBox(radius * 0.26, thick * 1.4, 0.0003), glowMat);
         leg.position.set(side * radius * 0.09, centerY - radius * 0.04, zPos);
         leg.rotation.z = side * 0.65;
         scaled.add(leg);
       }
       for (let t = 1; t <= 3; t++) {
         const tick = new THREE.Mesh(
-          new THREE.BoxGeometry(radius * (0.28 - t * 0.045), thick * 1.1, 0.00025),
+          edgeBox(radius * (0.28 - t * 0.045), thick * 1.1, 0.00025),
           stadiaMat
         );
         tick.position.set(0, centerY - radius * (0.16 * t + 0.1), zPos);
@@ -3498,13 +3522,13 @@ function buildOpticSlot(
       // Glowing cyan bracket ticks framing center aiming box
       for (const dir of [-1, 1]) {
         const segH = new THREE.Mesh(
-          new THREE.BoxGeometry(radius * 0.18, thick * 1.4, 0.0003),
+          edgeBox(radius * 0.18, thick * 1.4, 0.0003),
           glowMat
         );
         segH.position.set(dir * radius * 0.36, centerY, zPos);
         scaled.add(segH);
         const segV = new THREE.Mesh(
-          new THREE.BoxGeometry(thick * 1.4, radius * 0.18, 0.0003),
+          edgeBox(thick * 1.4, radius * 0.18, 0.0003),
           glowMat
         );
         segV.position.set(0, centerY + dir * radius * 0.36, zPos);
@@ -3521,7 +3545,7 @@ function buildOpticSlot(
       for (const dir of [-1, 1]) {
         for (const frac of [0.38, 0.62]) {
           const tick = new THREE.Mesh(
-            new THREE.BoxGeometry(thick * 0.9, radius * 0.09, 0.00025),
+            edgeBox(thick * 0.9, radius * 0.09, 0.00025),
             stadiaMat
           );
           tick.position.set(dir * radius * frac, centerY, zPos);
@@ -3550,7 +3574,7 @@ function buildOpticSlot(
 
     for (const rz of [0.0075, 0.0102]) {
       const rib = new THREE.Mesh(
-        new THREE.BoxGeometry(0.017 * lensW, 0.0009, 0.0011),
+        edgeBox(0.017 * lensW, 0.0009, 0.0011),
         mats.rubber
       );
       rib.position.set(0, baseY + 0.0064, rz);
@@ -3559,7 +3583,7 @@ function buildOpticSlot(
 
     // Dual-aperture hinge pin & spring block inside saddle
     const hingePin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0018, 0.0018, 0.027 * lensW, 12),
+      turnedCylinder(0.0018, 0.0018, 0.027 * lensW, 12),
       mats.chromeSteel
     );
     hingePin.rotation.z = Math.PI * 0.5;
@@ -3632,7 +3656,7 @@ function buildOpticSlot(
     // Dual glowing night-sight tritium pips flanked in chrome sleeves on the aperture shoulders
     for (const side of [-1, 1]) {
       const pipSleeve = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0013, 0.0013, 0.0028, 12),
+        turnedCylinder(0.0013, 0.0013, 0.0028, 12),
         mats.chromeSteel
       );
       pipSleeve.rotation.x = Math.PI * 0.5;
@@ -3736,7 +3760,7 @@ function buildOpticSlot(
     // Precision side windage & elevation adjustment dials with chrome collars
     for (const dz of [-0.007, 0.007]) {
       const dialCollar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0036, 0.0036, 0.003, 14),
+        turnedCylinder(0.0036, 0.0036, 0.003, 14),
         mats.darkSteel
       );
       dialCollar.rotation.z = Math.PI * 0.5;
@@ -3744,7 +3768,7 @@ function buildOpticSlot(
       scaled.add(dialCollar);
 
       const dialScrew = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0024, 0.0024, 0.0036, 14),
+        socketHead(0.0024, 0.0036),
         mats.chromeSteel
       );
       dialScrew.rotation.z = Math.PI * 0.5;
@@ -3795,7 +3819,7 @@ function buildOpticSlot(
       scaled.add(arcMesh);
 
       const tick = new THREE.Mesh(
-        new THREE.BoxGeometry(0.00028, 0.0012, 0.00026),
+        edgeBox(0.00028, 0.0012, 0.00026),
         mats.emissiveRed
       );
       const a = k * Math.PI * 0.5;
@@ -3853,7 +3877,7 @@ function buildOpticSlot(
     }
 
     const windDial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0024, 0.0024, 0.0032, 12),
+      socketHead(0.0024, 0.0032),
       mats.chromeSteel
     );
     windDial.rotation.z = Math.PI * 0.5;
@@ -3862,7 +3886,7 @@ function buildOpticSlot(
 
     // Rear low-profile mounting screws + glowing LED emitter diode tucked below window sightline
     for (const sx of [-0.0068, 0.0068]) {
-      const torx = new THREE.Mesh(new THREE.CylinderGeometry(0.0019, 0.0019, 0.002, 6), mats.chromeSteel);
+      const torx = new THREE.Mesh(socketHead(0.0019, 0.002), mats.chromeSteel);
       torx.position.set(sx * lensW, baseY + 0.0096, 0.0075);
       scaled.add(torx);
     }
@@ -3932,7 +3956,7 @@ function buildOpticSlot(
 
     // Illuminated red tritium/fiber tube + 3 machined CNC retention bridge cages
     const fiber = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0025, 0.0025, 0.048, 14),
+      turnedCylinder(0.0025, 0.0025, 0.048, 14),
       mats.emissiveRed
     );
     fiber.rotation.x = Math.PI * 0.5;
@@ -4016,13 +4040,13 @@ function buildOpticSlot(
       ring.position.set(0, tubeCenterY, zPos);
       scaled.add(ring);
 
-      const capBolt = new THREE.Mesh(new THREE.BoxGeometry(0.037 * lensW, 0.0048, 0.0075), mats.darkSteel);
+      const capBolt = new THREE.Mesh(edgeBox(0.037 * lensW, 0.0048, 0.0075), mats.darkSteel);
       capBolt.position.set(0, tubeCenterY, zPos);
       scaled.add(capBolt);
 
       // Quad top cap Torx screws per ring
       for (const sx of [-0.0125, 0.0125]) {
-        const screwHead = new THREE.Mesh(new THREE.CylinderGeometry(0.0021, 0.0021, 0.0025, 6), mats.chromeSteel);
+        const screwHead = new THREE.Mesh(socketHead(0.0021, 0.0025), mats.chromeSteel);
         screwHead.position.set(sx * lensW, tubeCenterY + 0.0168 * lensW, zPos);
         scaled.add(screwHead);
       }
@@ -4053,14 +4077,14 @@ function buildOpticSlot(
 
     // Knurled magnification ring (16 radial grip ribs) + skeletonized throw lever + chrome index pip
     const magRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0176 * lensW, 0.0176 * lensW, 0.012, 32),
+      turnedCylinder(0.0176 * lensW, 0.0176 * lensW, 0.012, 32),
       mats.darkSteel
     );
     magRing.rotation.x = Math.PI * 0.5;
     magRing.position.set(0, tubeCenterY, 0.062);
     scaled.add(magRing);
 
-    const knurlGeo = new THREE.BoxGeometry(0.002, 0.0022, 0.011);
+    const knurlGeo = edgeBox(0.002, 0.0022, 0.011);
     for (let k = 0; k < 14; k++) {
       const a = (k / 14) * Math.PI * 2;
       const rib = new THREE.Mesh(knurlGeo, mat);
@@ -4073,11 +4097,11 @@ function buildOpticSlot(
       scaled.add(rib);
     }
 
-    const indexPip = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.0024, 0.005), mats.chromeSteel);
+    const indexPip = new THREE.Mesh(edgeBox(0.0024, 0.0024, 0.005), mats.chromeSteel);
     indexPip.position.set(0, tubeCenterY + 0.0176 * lensW, 0.052);
     scaled.add(indexPip);
 
-    const throwLever = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0034, 0.018, 12), mats.chromeSteel);
+    const throwLever = new THREE.Mesh(turnedCylinder(0.0024, 0.0034, 0.018, 12), mats.chromeSteel);
     throwLever.rotation.z = -0.62;
     throwLever.position.set(0.016 * lensW, tubeCenterY + 0.0155 * lensW, 0.062);
     scaled.add(throwLever);
@@ -4143,7 +4167,7 @@ function buildOpticSlot(
     scaled.add(chassis);
 
     // Side CNC heat-sink cooling louvers along left & right chassis flanks
-    const louverGeo = new THREE.BoxGeometry(0.0025, 0.02, 0.0036);
+    const louverGeo = edgeBox(0.0025, 0.02, 0.0036);
     for (const side of [-1, 1]) {
       for (let i = 0; i < 5; i++) {
         const fin = new THREE.Mesh(louverGeo, mats.darkSteel);
@@ -4283,12 +4307,12 @@ function buildOpticSlot(
       ring.position.set(0, tubeCenterY, zPos);
       scaled.add(ring);
 
-      const screw = new THREE.Mesh(new THREE.BoxGeometry(0.039 * lensW, 0.005, 0.008), mats.darkSteel);
+      const screw = new THREE.Mesh(edgeBox(0.039 * lensW, 0.005, 0.008), mats.darkSteel);
       screw.position.set(0, tubeCenterY, zPos);
       scaled.add(screw);
 
       for (const sx of [-0.0135, 0.0135]) {
-        const capBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.0028, 6), mats.chromeSteel);
+        const capBolt = new THREE.Mesh(socketHead(0.0022, 0.0028), mats.chromeSteel);
         capBolt.position.set(sx * lensW, tubeCenterY + 0.0178 * lensW, zPos);
         scaled.add(capBolt);
       }
@@ -4303,7 +4327,7 @@ function buildOpticSlot(
     scaled.add(levelMount);
 
     const levelVial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0016, 0.0016, 0.0085, 10),
+      turnedCylinder(0.0016, 0.0016, 0.0085, 10),
       mats.emissiveCyan
     );
     levelVial.rotation.z = Math.PI * 0.5;
@@ -4336,14 +4360,14 @@ function buildOpticSlot(
 
     // Fluted magnification ring + throw lever
     const magRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0182 * lensW, 0.0182 * lensW, 0.011, 32),
+      turnedCylinder(0.0182 * lensW, 0.0182 * lensW, 0.011, 32),
       mats.darkSteel
     );
     magRing.rotation.x = Math.PI * 0.5;
     magRing.position.set(0, tubeCenterY, 0.068);
     scaled.add(magRing);
 
-    const throwLever = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.003, 0.016, 10), mats.chromeSteel);
+    const throwLever = new THREE.Mesh(turnedCylinder(0.0022, 0.003, 0.016, 10), mats.chromeSteel);
     throwLever.rotation.z = 0.55;
     throwLever.position.set(-0.016 * lensW, tubeCenterY + 0.015 * lensW, 0.068);
     scaled.add(throwLever);
@@ -4455,7 +4479,7 @@ function buildFrontSightSlot(
       g.add(lug);
 
       const pin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0017 * s, 0.0017 * s, clampWidthX * 0.95, 10),
+        turnedCylinder(0.0017 * s, 0.0017 * s, clampWidthX * 0.95, 10),
         mats.chromeSteel
       );
       pin.rotation.z = Math.PI * 0.5;
@@ -4486,7 +4510,7 @@ function buildFrontSightSlot(
 
     // Transverse cylindrical windage drum housing at top of front sight tower
     const windDrum = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0045 * s, 0.0045 * s, Math.max(collarOuterR * 2.1, 0.025 * wScale * s), 16),
+      turnedCylinder(0.0045 * s, 0.0045 * s, Math.max(collarOuterR * 2.1, 0.025 * wScale * s), 16),
       mats.darkSteel
     );
     windDrum.rotation.z = Math.PI * 0.5;
@@ -4503,7 +4527,7 @@ function buildFrontSightSlot(
     g.add(hood);
 
     const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0013 * s, 0.0016 * s, 0.0125 * s, 12),
+      turnedCylinder(0.0013 * s, 0.0016 * s, 0.0125 * s, 12),
       mats.chromeSteel
     );
     post.position.set(0, towerTopY + 0.0068 * s, 0);
@@ -4531,7 +4555,7 @@ function buildFrontSightSlot(
 
       // Taper-pin boss cylinder on lower clamp ring
       const crossPin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0016 * s, 0.0016 * s, collarOuterR * 2.15, 10),
+        turnedCylinder(0.0016 * s, 0.0016 * s, collarOuterR * 2.15, 10),
         mats.chromeSteel
       );
       crossPin.rotation.z = Math.PI * 0.5;
@@ -4566,14 +4590,14 @@ function buildFrontSightSlot(
 
     // Detent ring & square AR FSP post
     const detent = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0036 * s, 0.0036 * s, 0.0024 * s, 14),
+      turnedCylinder(0.0036 * s, 0.0036 * s, 0.0024 * s, 14),
       mats.darkSteel
     );
     detent.position.set(0, shelfY + 0.0035 * s, 0);
     g.add(detent);
 
     const fspPost = new THREE.Mesh(
-      new THREE.BoxGeometry(0.0019 * s, 0.0115 * s, 0.0019 * s),
+      edgeBox(0.0019 * s, 0.0115 * s, 0.0019 * s),
       mats.chromeSteel
     );
     fspPost.position.set(0, shelfY + 0.009 * s, 0);
@@ -4597,7 +4621,7 @@ function buildFrontSightSlot(
 
     // Crossbolt clamp screw + spring pivot knuckle
     const pivotDrum = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0048 * s, 0.0048 * s, 0.022 * wScale * s, 16),
+      turnedCylinder(0.0048 * s, 0.0048 * s, 0.022 * wScale * s, 16),
       mats.darkSteel
     );
     pivotDrum.rotation.z = Math.PI * 0.5;
@@ -4605,7 +4629,7 @@ function buildFrontSightSlot(
     g.add(pivotDrum);
 
     const knucklePin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0022 * s, 0.0022 * s, 0.025 * wScale * s, 12),
+      turnedCylinder(0.0022 * s, 0.0022 * s, 0.025 * wScale * s, 12),
       mats.chromeSteel
     );
     knucklePin.rotation.z = Math.PI * 0.5;
@@ -4638,14 +4662,14 @@ function buildFrontSightSlot(
 
     // Knurled toolless elevation wheel + match post
     const elevDial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0042 * s, 0.0042 * s, 0.003 * s, 16),
+      turnedCylinder(0.0042 * s, 0.0042 * s, 0.003 * s, 16),
       mats.chromeSteel
     );
     elevDial.position.set(0, bridgeY + 0.0038 * s, -0.001 * s);
     g.add(elevDial);
 
     const post = new THREE.Mesh(
-      new THREE.BoxGeometry(0.0016 * s, 0.0105 * s, 0.0018 * s),
+      edgeBox(0.0016 * s, 0.0105 * s, 0.0018 * s),
       mats.darkSteel
     );
     post.position.set(0, bridgeY + 0.009 * s, -0.001 * s);
@@ -4691,7 +4715,7 @@ function buildFrontSightSlot(
 
     // Glowing amber/orange fiber-optic light-pipe tube + shooter-facing glowing bead
     const fiberRod = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0016 * s, 0.0016 * s, 0.0185 * s, 14),
+      turnedCylinder(0.0016 * s, 0.0016 * s, 0.0185 * s, 14),
       mats.emissiveAmber
     );
     fiberRod.rotation.x = Math.PI * 0.5;
@@ -4741,7 +4765,7 @@ function buildFrontSightSlot(
 
     // White ceramic contrast outline collar + cyan glowing tritium lamp facing the eye (+Z)
     const rimRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0022 * s, 0.0022 * s, 0.0016 * s, 14),
+      turnedCylinder(0.0022 * s, 0.0022 * s, 0.0016 * s, 14),
       mats.chromeSteel
     );
     rimRing.rotation.x = Math.PI * 0.5;
@@ -4794,7 +4818,7 @@ function buildFrontSightSlot(
     g.add(ringPedestal);
 
     const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0011 * s, 0.0015 * s, ringRadius * 1.05, 12),
+      turnedCylinder(0.0011 * s, 0.0015 * s, ringRadius * 1.05, 12),
       mats.darkSteel
     );
     post.position.set(0, ringCenterY - ringRadius * 0.44, 0);
@@ -4827,7 +4851,7 @@ function buildFrontSightSlot(
     g.add(finMesh);
 
     const rampStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.0022 * s, 0.009 * s, 0.0024 * s),
+      edgeBox(0.0022 * s, 0.009 * s, 0.0024 * s),
       mats.emissiveAmber
     );
     rampStrip.rotation.x = 0.25;
@@ -4884,7 +4908,7 @@ function buildUnderbarrelSlot(
   // Add twin cross-bolts on longer mounts for realistic tactical hardware detail
   if (isLongMount) {
     for (const zOff of [-clampLen * 0.34, clampLen * 0.34]) {
-      const xBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.029, 12), mats.chromeSteel);
+      const xBolt = new THREE.Mesh(socketHead(0.0032, 0.029), mats.chromeSteel);
       xBolt.rotation.z = Math.PI * 0.5;
       xBolt.position.set(0, 0.001, zOff);
       scaled.add(xBolt);
@@ -4928,6 +4952,7 @@ function buildUnderbarrelSlot(
       ],
       28
     );
+    trimLathe(shaftLathe);
     const shaft = new THREE.Mesh(shaftLathe, mat);
     shaft.scale.set(wScale, 1, 1);
     bodyAnchor.add(shaft);
@@ -4942,17 +4967,17 @@ function buildUnderbarrelSlot(
     }
 
     // Recessed side pressure-switch channel panel
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.048, 0.012), mats.rubber);
+    const panel = new THREE.Mesh(edgeBox(0.003, 0.048, 0.012), mats.rubber);
     panel.position.set(0.0142 * wScale, -0.056, 0);
     bodyAnchor.add(panel);
 
     // Threaded knurled storage end-cap
-    const capRing = new THREE.Mesh(new THREE.CylinderGeometry(0.0134, 0.013, 0.009, 20), mats.chromeSteel);
+    const capRing = new THREE.Mesh(turnedCylinder(0.0134, 0.013, 0.009, 20), mats.chromeSteel);
     capRing.scale.set(wScale, 1, 1);
     capRing.position.set(0, -0.098, 0);
     bodyAnchor.add(capRing);
 
-    const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.0122, 0.011, 0.005, 18), mats.darkSteel);
+    const capBot = new THREE.Mesh(turnedCylinder(0.0122, 0.011, 0.005, 18), mats.darkSteel);
     capBot.scale.set(wScale, 1, 1);
     capBot.position.set(0, -0.103, 0);
     bodyAnchor.add(capBot);
@@ -4986,7 +5011,7 @@ function buildUnderbarrelSlot(
     // Raised angled palm rib serrations along the sloped underside
     for (let i = 0; i < 4; i++) {
       const t = i / 3;
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.022 * wScale, 0.003, 0.004), mats.darkSteel);
+      const rib = new THREE.Mesh(edgeBox(0.022 * wScale, 0.003, 0.004), mats.darkSteel);
       rib.position.set(0, -0.027 - t * 0.013, -0.012 + t * 0.034);
       rib.rotation.x = 0.36;
       bodyAnchor.add(rib);
@@ -5031,7 +5056,7 @@ function buildUnderbarrelSlot(
     bodyAnchor.add(frontStop);
 
     for (let i = 0; i < 3; i++) {
-      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.016 * wScale, 0.0028, 0.0035), mats.chromeSteel);
+      const tooth = new THREE.Mesh(edgeBox(0.016 * wScale, 0.0028, 0.0035), mats.chromeSteel);
       tooth.position.set(0, -0.013 - i * 0.0052, -0.0495);
       bodyAnchor.add(tooth);
     }
@@ -5078,7 +5103,7 @@ function buildUnderbarrelSlot(
     }
 
     // Rear rubberized clicky tailcap switch + chrome shroud
-    const tailSwitch = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0078, 0.008, 16), mats.rubber);
+    const tailSwitch = new THREE.Mesh(turnedCylinder(0.0072, 0.0078, 0.008, 16), mats.rubber);
     tailSwitch.rotation.x = Math.PI * 0.5;
     tailSwitch.position.set(lightX, lightY, 0.053);
     bodyAnchor.add(tailSwitch);
@@ -5166,7 +5191,7 @@ function buildUnderbarrelSlot(
     visBezel.position.set(hw * 0.56, -0.0155, -0.031);
     bodyAnchor.add(visBezel);
 
-    const redDiode = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.005, 16), mats.emissiveRed);
+    const redDiode = new THREE.Mesh(turnedCylinder(0.0042, 0.0042, 0.005, 16), mats.emissiveRed);
     redDiode.rotation.x = Math.PI * 0.5;
     redDiode.position.set(hw * 0.56, -0.0155, -0.04);
     bodyAnchor.add(redDiode);
@@ -5179,12 +5204,12 @@ function buildUnderbarrelSlot(
     firePad.position.set(0, -0.025, -0.012);
     bodyAnchor.add(firePad);
 
-    const modeDial = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0082, 0.008, 18), mats.chromeSteel);
+    const modeDial = new THREE.Mesh(turnedCylinder(0.0075, 0.0082, 0.008, 18), mats.chromeSteel);
     modeDial.position.set(0, -0.026, 0.022);
     bodyAnchor.add(modeDial);
 
     // Threaded side battery cap
-    const batCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0072, 0.01, 16), mats.chromeSteel);
+    const batCap = new THREE.Mesh(turnedCylinder(0.0072, 0.0072, 0.01, 16), mats.chromeSteel);
     batCap.rotation.x = Math.PI * 0.5;
     batCap.position.set(hw * 0.56, -0.0155, 0.031);
     bodyAnchor.add(batCap);
@@ -5242,7 +5267,7 @@ function buildUnderbarrelSlot(
     breech.position.set(0, tubeY - 0.002, 0.048);
     bodyAnchor.add(breech);
 
-    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.014, 0.022), mats.chromeSteel);
+    const latch = new THREE.Mesh(edgeBox(0.006, 0.014, 0.022), mats.chromeSteel);
     latch.position.set(-tubeR * 1.12, tubeY + 0.002, 0.036);
     bodyAnchor.add(latch);
 
@@ -5263,17 +5288,17 @@ function buildUnderbarrelSlot(
     tg.position.set(0, tubeY - 0.02, 0.052);
     bodyAnchor.add(tg);
 
-    const glTrig = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.016, 0.005), mats.chromeSteel);
+    const glTrig = new THREE.Mesh(edgeBox(0.004, 0.016, 0.005), mats.chromeSteel);
     glTrig.position.set(0, tubeY - 0.029, 0.05);
     glTrig.rotation.x = 0.25;
     bodyAnchor.add(glTrig);
 
     // Side-mounted folding leaf quadrant sight bracket
-    const quadBase = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.016, 0.026), mats.darkSteel);
+    const quadBase = new THREE.Mesh(edgeBox(0.007, 0.016, 0.026), mats.darkSteel);
     quadBase.position.set(-tubeR * 1.16, tubeY + 0.018, 0.018);
     bodyAnchor.add(quadBase);
 
-    const quadLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.022, 0.006), mats.chromeSteel);
+    const quadLeaf = new THREE.Mesh(edgeBox(0.003, 0.022, 0.006), mats.chromeSteel);
     quadLeaf.position.set(-tubeR * 1.24, tubeY + 0.026, 0.018);
     bodyAnchor.add(quadLeaf);
   } else if (variant === 'masterkey_shotgun') {
@@ -5297,7 +5322,7 @@ function buildUnderbarrelSlot(
     receiver.position.set(0, recY, 0.018);
     bodyAnchor.add(receiver);
 
-    const ejectPort = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.014, 0.044), mats.chromeSteel);
+    const ejectPort = new THREE.Mesh(edgeBox(0.004, 0.014, 0.044), mats.chromeSteel);
     ejectPort.position.set(recW * 0.49, recY + 0.006, 0.014);
     bodyAnchor.add(ejectPort);
 
@@ -5325,7 +5350,7 @@ function buildUnderbarrelSlot(
     // Standoff door-breacher crown teeth
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const prong = new THREE.Mesh(new THREE.BoxGeometry(0.0026, 0.0026, 0.009), mats.chromeSteel);
+      const prong = new THREE.Mesh(edgeBox(0.0026, 0.0026, 0.009), mats.chromeSteel);
       prong.position.set(Math.cos(a) * 0.0122, brlY + Math.sin(a) * 0.0122, -0.193);
       bodyAnchor.add(prong);
     }
@@ -5366,7 +5391,7 @@ function buildUnderbarrelSlot(
     bodyAnchor.add(pump);
 
     for (let i = 0; i < 5; i++) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.032 * wScale, 0.0025, 0.0045), mats.darkSteel);
+      const rib = new THREE.Mesh(edgeBox(0.032 * wScale, 0.0025, 0.0045), mats.darkSteel);
       rib.position.set(0, magY - 0.013, -0.062 - i * 0.013);
       bodyAnchor.add(rib);
     }
@@ -5379,7 +5404,7 @@ function buildUnderbarrelSlot(
     tg.position.set(0, recY - 0.028, 0.048);
     bodyAnchor.add(tg);
 
-    const sgTrig = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.015, 0.005), mats.chromeSteel);
+    const sgTrig = new THREE.Mesh(edgeBox(0.004, 0.015, 0.005), mats.chromeSteel);
     sgTrig.position.set(0, recY - 0.028, 0.046);
     sgTrig.rotation.x = 0.22;
     bodyAnchor.add(sgTrig);
@@ -5394,13 +5419,13 @@ function buildUnderbarrelSlot(
     bodyAnchor.add(swivelCradle);
 
     // Rear cant-tension adjustment throw lever + stainless pivot axle
-    const cantLever = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0044, 0.026, 12), mats.chromeSteel);
+    const cantLever = new THREE.Mesh(turnedCylinder(0.0038, 0.0044, 0.026, 12), mats.chromeSteel);
     cantLever.rotation.x = Math.PI * 0.42;
     cantLever.position.set(0, -0.018, 0.028);
     bodyAnchor.add(cantLever);
 
     const hingeAxle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0046, 0.0046, yokeW * 1.12, 16),
+      turnedCylinder(0.0046, 0.0046, yokeW * 1.12, 16),
       mats.chromeSteel
     );
     hingeAxle.rotation.z = Math.PI * 0.5;
@@ -5418,7 +5443,7 @@ function buildUnderbarrelSlot(
 
       // Upper hinge knuckle clevis
       const clevis = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0072, 0.0068, 0.018, 16),
+        turnedCylinder(0.0072, 0.0068, 0.018, 16),
         mats.darkSteel
       );
       clevis.position.y = -0.008;
@@ -5426,7 +5451,7 @@ function buildUnderbarrelSlot(
 
       // Outer steel bipod leg tube
       const outerTube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0058, 0.0055, 0.095, 16),
+        turnedCylinder(0.0058, 0.0055, 0.095, 16),
         mat
       );
       outerTube.position.y = -0.062;
@@ -5442,7 +5467,7 @@ function buildUnderbarrelSlot(
 
       // Exposed external chrome return spring alongside upper leg
       const spring = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0026, 0.0026, 0.052, 10),
+        turnedCylinder(0.0026, 0.0026, 0.052, 10),
         mats.chromeSteel
       );
       spring.position.set(-side * 0.0085, -0.034, 0.004);
@@ -5451,19 +5476,19 @@ function buildUnderbarrelSlot(
 
       // Spring-loaded knurled chrome leg-extension locking collar + release tab
       const lockCollar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0074, 0.0074, 0.013, 18),
+        turnedCylinder(0.0074, 0.0074, 0.013, 18),
         mats.chromeSteel
       );
       lockCollar.position.y = -0.112;
       legPivot.add(lockCollar);
 
-      const relTab = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.008, 0.009), mats.darkSteel);
+      const relTab = new THREE.Mesh(edgeBox(0.005, 0.008, 0.009), mats.darkSteel);
       relTab.position.set(side * 0.0075, -0.112, 0);
       legPivot.add(relTab);
 
       // Telescoping chrome stainless inner leg shaft
       const innerShaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0042, 0.0042, 0.054, 14),
+        turnedCylinder(0.0042, 0.0042, 0.054, 14),
         mats.chromeSteel
       );
       innerShaft.position.y = -0.142;
@@ -5471,14 +5496,14 @@ function buildUnderbarrelSlot(
 
       // Ribbed flared rubber pod foot locked squarely onto the exact bottom of innerShaft (y = -0.168)
       const footCollar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0062, 0.0086, 0.014, 18),
+        turnedCylinder(0.0062, 0.0086, 0.014, 18),
         mats.rubber
       );
       footCollar.position.y = -0.172;
       legPivot.add(footCollar);
 
       const footPad = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0094, 0.0104, 0.006, 18),
+        turnedCylinder(0.0094, 0.0104, 0.006, 18),
         mats.rubber
       );
       footPad.position.y = -0.181;
@@ -5661,14 +5686,13 @@ export function buildWeaponSceneGraph(
   const handRigRight = buildHandRigGroup('Right', 'HandRig_Right');
   const handRigLeft = buildHandRigGroup('Left', 'HandRig_Left');
 
-  // Normalize world-scale UVs on all BoxGeometry parts so zero panels suffer stretched textures
-  const normalizedGeos = new Set<THREE.BufferGeometry>();
   let triangleCount = 0;
   for (const mesh of interactables) {
     const geo = mesh.geometry;
-    if (geo.type === 'BoxGeometry' && !normalizedGeos.has(geo)) {
-      applyBoxUVs(geo, 3.2);
-      normalizedGeos.add(geo);
+    // Plain highlights share the chrome material with the tinted screw recesses.
+    if (mesh.material === mats.chromeSteel && mats.chromeSteel.vertexColors && !geo.hasAttribute('color')) {
+      const white = new Uint8Array(geo.attributes.position.count * 3).fill(255);
+      geo.setAttribute('color', new THREE.Uint8BufferAttribute(white, 3, true));
     }
     if (geo.index) {
       triangleCount += Math.floor(geo.index.count / 3);
